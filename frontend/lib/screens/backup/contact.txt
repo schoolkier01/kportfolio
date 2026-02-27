@@ -1,0 +1,3017 @@
+import 'dart:async';
+import 'dart:math';
+import 'dart:ui';
+import 'package:flutter/material.dart';
+import '../widget/navbar.dart';
+
+// ── Space painter ─────────────────────────────────────────────────────────────
+
+class _Star {
+  final double x, y, radius, twinkleSpeed;
+  double opacity;
+  bool increasing;
+  _Star({required this.x, required this.y, required this.radius,
+      required this.twinkleSpeed, required this.opacity, required this.increasing});
+}
+
+class _Spaceship {
+  double x, y, speedX, speedY, angle;
+  final double size;
+  _Spaceship({required this.x, required this.y, required this.speedX,
+      required this.speedY, required this.angle, required this.size});
+}
+
+class _SpacePainter extends CustomPainter {
+  final List<_Star> stars;
+  final List<_Spaceship> ships;
+  _SpacePainter(this.stars, this.ships);
+  @override
+  void paint(Canvas canvas, Size size) {
+    for (final s in stars) {
+      canvas.drawCircle(Offset(s.x*size.width,s.y*size.height),s.radius*2.5,
+          Paint()..color=Colors.white.withOpacity(s.opacity*0.3)..maskFilter=const MaskFilter.blur(BlurStyle.normal,2));
+      canvas.drawCircle(Offset(s.x*size.width,s.y*size.height),s.radius,
+          Paint()..color=Colors.white.withOpacity(s.opacity));
+    }
+    for (final ship in ships) {
+      canvas.save();
+      canvas.translate(ship.x*size.width,ship.y*size.height);
+      canvas.rotate(ship.angle);
+      canvas.drawPath(Path()..moveTo(-ship.size*2.5,-ship.size*0.25)..lineTo(-ship.size*0.6,0)..lineTo(-ship.size*2.5,ship.size*0.25)..close(),
+          Paint()..shader=LinearGradient(colors:[const Color(0xFF00CFFF).withOpacity(0.0),const Color(0xFF299FF1).withOpacity(0.6)])
+              .createShader(Rect.fromLTWH(-ship.size*2.5,-ship.size*0.3,ship.size*2.5,ship.size*0.6)));
+      canvas.drawOval(Rect.fromCenter(center:Offset.zero,width:ship.size*2.2,height:ship.size*0.8),
+          Paint()..color=const Color(0xFF299FF1).withOpacity(0.25)..maskFilter=MaskFilter.blur(BlurStyle.normal,ship.size));
+      canvas.drawPath(Path()..moveTo(ship.size*1.1,0)..lineTo(-ship.size*0.6,-ship.size*0.45)..lineTo(-ship.size*0.9,0)..lineTo(-ship.size*0.6,ship.size*0.45)..close(),
+          Paint()..color=const Color(0xFFD0EEFF));
+      canvas.drawOval(Rect.fromCenter(center:Offset(ship.size*0.1,0),width:ship.size*0.7,height:ship.size*0.4),
+          Paint()..color=const Color(0xFF80D8FF).withOpacity(0.9));
+      final wp=Paint()..color=const Color(0xFF90CAF9);
+      canvas.drawPath(Path()..moveTo(ship.size*0.1,-ship.size*0.45)..lineTo(-ship.size*0.5,-ship.size*1.1)..lineTo(-ship.size*0.85,-ship.size*0.45)..close(),wp);
+      canvas.drawPath(Path()..moveTo(ship.size*0.1,ship.size*0.45)..lineTo(-ship.size*0.5,ship.size*1.1)..lineTo(-ship.size*0.85,ship.size*0.45)..close(),wp);
+      canvas.drawOval(Rect.fromCenter(center:Offset(-ship.size*0.85,0),width:ship.size*0.3,height:ship.size*0.35),
+          Paint()..color=const Color(0xFF42A5F5));
+      canvas.restore();
+    }
+  }
+  @override bool shouldRepaint(_SpacePainter old) => true;
+}
+
+// ── Data ──────────────────────────────────────────────────────────────────────
+
+class _MapPin {
+  final String label;
+  final String sublabel;
+  final double lat;
+  final double lng;
+  final bool isHome;
+  const _MapPin({required this.label, required this.sublabel,
+      required this.lat, required this.lng, this.isHome = false});
+}
+
+// ── Screen ────────────────────────────────────────────────────────────────────
+
+class ContactScreen extends StatefulWidget {
+  const ContactScreen({super.key});
+  @override
+  State<ContactScreen> createState() => _ContactScreenState();
+}
+
+class _ContactScreenState extends State<ContactScreen> with TickerProviderStateMixin {
+
+  // Space
+  final List<_Star> _stars = [];
+  final List<_Spaceship> _ships = [];
+  final Random _rng = Random();
+  Timer? _starTimer, _shipTimer;
+
+  final List<_MapPin> _pins = const [
+    _MapPin(label: 'Manila', sublabel: 'Philippines · Home Base', lat: 14.5995, lng: 120.9842, isHome: true),
+    _MapPin(label: 'Singapore', sublabel: 'Singapore', lat: 1.3521, lng: 103.8198),
+    _MapPin(label: 'Kuala Lumpur', sublabel: 'Malaysia', lat: 3.1390, lng: 101.6869),
+    _MapPin(label: 'Bangkok', sublabel: 'Thailand', lat: 13.7563, lng: 100.5018),
+    _MapPin(label: 'Jakarta', sublabel: 'Indonesia', lat: -6.2088, lng: 106.8456),
+    _MapPin(label: 'Ho Chi Minh', sublabel: 'Vietnam', lat: 10.8231, lng: 106.6297),
+  ];
+
+  int _activePinIndex = 0;
+  int? _hoveredPin;
+
+  // Map pan animation
+  late AnimationController _panController;
+  late Animation<Offset> _panAnim;
+  Offset _currentPan = Offset.zero;
+
+  // Manila modal
+  bool _manilaModalVisible = false;
+  late AnimationController _modalController;
+  late Animation<double> _modalScale, _modalOpacity;
+
+  // Form
+  final _formKey = GlobalKey<FormState>();
+  final _nameCtrl    = TextEditingController();
+  final _emailCtrl   = TextEditingController();
+  final _messageCtrl = TextEditingController();
+  bool _formSent = false;
+
+  static const double _lngMin = 92.0, _lngMax = 128.0;
+  static const double _latMin = -10.0, _latMax = 22.0;
+
+  @override
+  void initState() {
+    super.initState();
+
+    for (int i = 0; i < 120; i++) {
+      _stars.add(_Star(x:_rng.nextDouble(),y:_rng.nextDouble(),
+          radius:_rng.nextDouble()*1.1+0.3,
+          twinkleSpeed:_rng.nextDouble()*0.015+0.005,
+          opacity:_rng.nextDouble(),increasing:_rng.nextBool()));
+    }
+    for (int i = 0; i < 3; i++) _spawnShip();
+    _starTimer = Timer.periodic(const Duration(milliseconds: 50), (_) {
+      if (!mounted) return;
+      setState(() {
+        for (final s in _stars) {
+          if (s.increasing) { s.opacity+=s.twinkleSpeed; if(s.opacity>=1.0){s.opacity=1.0;s.increasing=false;} }
+          else { s.opacity-=s.twinkleSpeed; if(s.opacity<=0.1){s.opacity=0.1;s.increasing=true;} }
+        }
+      });
+    });
+    _shipTimer = Timer.periodic(const Duration(milliseconds: 16), (_) {
+      if (!mounted) return;
+      setState(() {
+        for (int i=_ships.length-1;i>=0;i--) {
+          _ships[i].x+=_ships[i].speedX; _ships[i].y+=_ships[i].speedY;
+          if(_ships[i].x>1.2||_ships[i].x<-0.2||_ships[i].y>1.2||_ships[i].y<-0.2){
+            _ships.removeAt(i); _spawnShip();
+          }
+        }
+      });
+    });
+
+    _panController = AnimationController(vsync: this, duration: const Duration(milliseconds: 700));
+    _currentPan = _pinOffset(_pins[0]);
+    _panAnim = Tween<Offset>(begin: _currentPan, end: _currentPan)
+        .animate(_panController);
+
+    _modalController = AnimationController(vsync: this, duration: const Duration(milliseconds: 350));
+    _modalScale   = Tween<double>(begin: 0.92, end: 1.0).animate(CurvedAnimation(parent: _modalController, curve: Curves.easeOutCubic));
+    _modalOpacity = Tween<double>(begin: 0.0,  end: 1.0).animate(CurvedAnimation(parent: _modalController, curve: Curves.easeOut));
+  }
+
+  void _spawnShip() {
+    final e=_rng.nextInt(4); double x=0,y=0,angle=0,sx=0,sy=0;
+    final sp=_rng.nextDouble()*0.0012+0.0004;
+    switch(e){
+      case 0:x=-0.1;y=_rng.nextDouble();angle=_rng.nextDouble()*0.4-0.2;sx=sp;sy=(_rng.nextDouble()-0.5)*sp*0.5;break;
+      case 1:x=1.1;y=_rng.nextDouble();angle=pi+_rng.nextDouble()*0.4-0.2;sx=-sp;sy=(_rng.nextDouble()-0.5)*sp*0.5;break;
+      case 2:x=_rng.nextDouble();y=-0.1;angle=pi/2+_rng.nextDouble()*0.4-0.2;sx=(_rng.nextDouble()-0.5)*sp*0.5;sy=sp;break;
+      default:x=_rng.nextDouble();y=1.1;angle=-pi/2+_rng.nextDouble()*0.4-0.2;sx=(_rng.nextDouble()-0.5)*sp*0.5;sy=-sp;break;
+    }
+    _ships.add(_Spaceship(x:x,y:y,speedX:sx,speedY:sy,angle:angle,size:_rng.nextDouble()*6+6));
+  }
+
+  @override
+  void dispose() {
+    _starTimer?.cancel(); _shipTimer?.cancel();
+    _panController.dispose(); _modalController.dispose();
+    _nameCtrl.dispose(); _emailCtrl.dispose(); _messageCtrl.dispose();
+    super.dispose();
+  }
+
+  Offset _pinOffset(_MapPin pin) {
+    final x = (pin.lng - _lngMin) / (_lngMax - _lngMin);
+    final y = 1.0 - (pin.lat - _latMin) / (_latMax - _latMin);
+    return Offset(x, y);
+  }
+
+  void _panToPin(int index) {
+    final target = _pinOffset(_pins[index]);
+    _panAnim = Tween<Offset>(begin: _currentPan, end: target).animate(
+        CurvedAnimation(parent: _panController, curve: Curves.easeInOutCubic));
+    _panController.forward(from: 0).then((_) => _currentPan = target);
+    setState(() => _activePinIndex = index);
+  }
+
+  Future<void> _openManilaModal() async {
+    setState(() => _manilaModalVisible = true);
+    _modalController.forward(from: 0);
+  }
+
+  Future<void> _closeManilaModal() async {
+    await _modalController.reverse();
+    setState(() => _manilaModalVisible = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final size = MediaQuery.of(context).size;
+
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: NavBar(activePage: 'Contact'),
+      body: Stack(
+        children: [
+          Positioned.fill(child: CustomPaint(painter: _SpacePainter(_stars, _ships))),
+
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 48, vertical: 24),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+
+                // ── LEFT: Map ──────────────────────────────────────────────
+                Expanded(
+                  flex: 5,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _sectionLabel('WHERE I\'VE BEEN'),
+                      const SizedBox(height: 6),
+                      const Text('Across South East Asia',
+                          style: TextStyle(color: Colors.white, fontSize: 20,
+                              fontWeight: FontWeight.bold, letterSpacing: 0.3)),
+                      const SizedBox(height: 20),
+
+                      Expanded(
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(16),
+                          child: Container(
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(color: const Color(0xFF299FF1).withOpacity(0.25), width: 1),
+                              color: const Color(0xFF020D1A),
+                            ),
+                            child: AnimatedBuilder(
+                              animation: _panController,
+                              builder: (context, _) => _buildMap(),
+                            ),
+                          ),
+                        ),
+                      ),
+
+                      const SizedBox(height: 14),
+
+                      // Chips
+                      Wrap(
+                        spacing: 8, runSpacing: 8,
+                        children: List.generate(_pins.length, (i) {
+                          final active = i == _activePinIndex;
+                          return GestureDetector(
+                            onTap: () {
+                              _panToPin(i);
+                              if (_pins[i].isHome) _openManilaModal();
+                            },
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 300),
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(20),
+                                color: active
+                                    ? const Color(0xFF299FF1).withOpacity(0.2)
+                                    : Colors.white.withOpacity(0.05),
+                                border: Border.all(
+                                  color: active
+                                      ? const Color(0xFF299FF1).withOpacity(0.8)
+                                      : Colors.white.withOpacity(0.12),
+                                ),
+                              ),
+                              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                                if (_pins[i].isHome)
+                                  const Padding(padding: EdgeInsets.only(right: 5),
+                                      child: Icon(Icons.home_rounded, color: Color(0xFF00C6FF), size: 12)),
+                                Text(_pins[i].label,
+                                    style: TextStyle(
+                                      color: active ? Colors.white : Colors.white.withOpacity(0.5),
+                                      fontSize: 11, fontWeight: FontWeight.w500,
+                                    )),
+                              ]),
+                            ),
+                          );
+                        }),
+                      ),
+                    ],
+                  ),
+                ),
+
+                const SizedBox(width: 40),
+
+                // ── RIGHT: Form ────────────────────────────────────────────
+                Expanded(
+                  flex: 4,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _sectionLabel('GET IN TOUCH'),
+                      const SizedBox(height: 6),
+                      const Text('Send a Message',
+                          style: TextStyle(color: Colors.white, fontSize: 20,
+                              fontWeight: FontWeight.bold, letterSpacing: 0.3)),
+                      const SizedBox(height: 6),
+                      // 24hr guarantee note
+                      Row(children: [
+                        const Icon(Icons.check_circle_outline_rounded,
+                            color: Color(0xFF00C6FF), size: 13),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            'Guaranteed response within 24 hours 😊',
+                            style: TextStyle(color: Colors.white.withOpacity(0.45),
+                                fontSize: 11, fontStyle: FontStyle.italic),
+                          ),
+                        ),
+                      ]),
+                      const SizedBox(height: 20),
+                      Expanded(child: _formSent ? _buildSentState() : _buildForm()),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          // ── Manila modal ───────────────────────────────────────────────────
+          if (_manilaModalVisible)
+            AnimatedBuilder(
+              animation: _modalController,
+              builder: (context, _) => Opacity(
+                opacity: _modalOpacity.value,
+                child: GestureDetector(
+                  onTap: _closeManilaModal,
+                  child: Container(
+                    color: Colors.black.withOpacity(0.65 * _modalOpacity.value),
+                    child: Center(
+                      child: Transform.scale(
+                        scale: _modalScale.value,
+                        child: GestureDetector(
+                          onTap: () {},
+                          child: _buildManilaModal(size),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  // ── Map ────────────────────────────────────────────────────────────────────
+  Widget _buildMap() {
+    return LayoutBuilder(builder: (ctx, constraints) {
+      final W = constraints.maxWidth;
+      final H = constraints.maxHeight;
+      final panOffset = _panController.isAnimating ? _panAnim.value : _currentPan;
+      final dx = (0.5 - panOffset.dx) * W * 0.6;
+      final dy = (0.5 - panOffset.dy) * H * 0.6;
+
+      return Stack(
+        children: [
+          CustomPaint(size: Size(W, H), painter: _MapGridPainter()),
+          Transform.translate(
+            offset: Offset(dx, dy),
+            child: SizedBox(width: W, height: H,
+              child: Stack(children: [
+                CustomPaint(size: Size(W, H), painter: _PinLinePainter(
+                    pins: _pins, activeIndex: _activePinIndex,
+                    mapW: W, mapH: H,
+                    lngMin: _lngMin, lngMax: _lngMax,
+                    latMin: _latMin, latMax: _latMax)),
+                for (int i = 0; i < _pins.length; i++)
+                  _buildPin(i, W, H),
+              ]),
+            ),
+          ),
+          Positioned(bottom: 10, right: 14,
+            child: Text(
+              '${_pins[_activePinIndex].lat.toStringAsFixed(2)}°N  '
+              '${_pins[_activePinIndex].lng.toStringAsFixed(2)}°E',
+              style: TextStyle(color: const Color(0xFF299FF1).withOpacity(0.45),
+                  fontSize: 10, fontFamily: 'monospace'),
+            ),
+          ),
+        ],
+      );
+    });
+  }
+
+  Widget _buildPin(int i, double W, double H) {
+    final pin = _pins[i];
+    final offset = _pinOffset(pin);
+    final px = offset.dx * W;
+    final py = offset.dy * H;
+    final isActive = i == _activePinIndex;
+    final isHome = pin.isHome;
+
+    return Positioned(
+      left: px - 10, top: py - 10,
+      child: GestureDetector(
+        onTap: () {
+          _panToPin(i);
+          if (isHome) _openManilaModal();
+        },
+        child: MouseRegion(
+          onEnter: (_) => setState(() => _hoveredPin = i),
+          onExit:  (_) => setState(() => _hoveredPin = null),
+          child: SizedBox(
+            width: 60, height: 60,
+            child: Stack(
+              alignment: Alignment.center,
+              clipBehavior: Clip.none,
+              children: [
+                // Pulse ring for home pin
+                if (isHome)
+                  TweenAnimationBuilder<double>(
+                    tween: Tween(begin: 0.6, end: 1.6),
+                    duration: const Duration(milliseconds: 1400),
+                    curve: Curves.easeOut,
+                    builder: (_, v, __) => Container(
+                      width: 30*v, height: 30*v,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: const Color(0xFF00C6FF).withOpacity((1.6-v)*0.55),
+                          width: 1.5,
+                        ),
+                      ),
+                    ),
+                    onEnd: () => setState(() {}),
+                  ),
+
+                // Dot
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 250),
+                  width: isHome ? 16 : isActive ? 12 : 8,
+                  height: isHome ? 16 : isActive ? 12 : 8,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: isHome
+                        ? const Color(0xFF00C6FF)
+                        : isActive
+                            ? const Color(0xFF299FF1)
+                            : const Color(0xFF299FF1).withOpacity(0.5),
+                    boxShadow: [
+                      BoxShadow(
+                        color: (isHome ? const Color(0xFF00C6FF) : const Color(0xFF299FF1))
+                            .withOpacity(isHome || isActive ? 0.8 : 0.25),
+                        blurRadius: isHome ? 16 : isActive ? 10 : 5,
+                        spreadRadius: isHome ? 3 : isActive ? 1 : 0,
+                      ),
+                    ],
+                  ),
+                ),
+
+                // Hover tooltip (only for non-home — home opens modal)
+                if (_hoveredPin == i && !isHome)
+                  Positioned(
+                    bottom: 36,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF071828).withOpacity(0.95),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: const Color(0xFF299FF1).withOpacity(0.35)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(pin.label,
+                              style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
+                          Text('Visited',
+                              style: TextStyle(color: const Color(0xFF299FF1).withOpacity(0.6), fontSize: 9)),
+                        ],
+                      ),
+                    ),
+                  ),
+
+                // Home pin hover hint
+                if (_hoveredPin == i && isHome)
+                  Positioned(
+                    bottom: 36,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF071828).withOpacity(0.95),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: const Color(0xFF00C6FF).withOpacity(0.5)),
+                        boxShadow: [BoxShadow(color: const Color(0xFF00C6FF).withOpacity(0.15), blurRadius: 10)],
+                      ),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        const Icon(Icons.touch_app_rounded, color: Color(0xFF00C6FF), size: 11),
+                        const SizedBox(width: 5),
+                        Text('Tap for details',
+                            style: TextStyle(color: Colors.white.withOpacity(0.8), fontSize: 10)),
+                      ]),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ── Manila modal ───────────────────────────────────────────────────────────
+  Widget _buildManilaModal(Size size) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(24),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
+        child: Container(
+          width: size.width * 0.42,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(24),
+            gradient: LinearGradient(
+              begin: Alignment.topLeft, end: Alignment.bottomRight,
+              colors: [
+                const Color(0xFF00C6FF).withOpacity(0.13),
+                const Color(0xFF003EA0).withOpacity(0.18),
+                Colors.black.withOpacity(0.65),
+              ],
+            ),
+            border: Border.all(color: const Color(0xFF00C6FF).withOpacity(0.3), width: 1.2),
+            boxShadow: [
+              BoxShadow(color: const Color(0xFF00C6FF).withOpacity(0.12), blurRadius: 50, spreadRadius: 5),
+            ],
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(28),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+
+                // Header row
+                Row(children: [
+                  // Pulsing home dot
+                  Container(
+                    width: 12, height: 12,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: const Color(0xFF00C6FF),
+                      boxShadow: [BoxShadow(color: const Color(0xFF00C6FF).withOpacity(0.7), blurRadius: 10, spreadRadius: 2)],
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Manila, Philippines',
+                            style: TextStyle(color: Colors.white, fontSize: 18,
+                                fontWeight: FontWeight.bold, letterSpacing: 0.3)),
+                        Text('Home Base · Available',
+                            style: TextStyle(color: Color(0xFF00C6FF), fontSize: 11)),
+                      ],
+                    ),
+                  ),
+                  GestureDetector(
+                    onTap: _closeManilaModal,
+                    child: Container(
+                      width: 30, height: 30,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Colors.white.withOpacity(0.07),
+                        border: Border.all(color: Colors.white.withOpacity(0.15)),
+                      ),
+                      child: Icon(Icons.close_rounded, color: Colors.white.withOpacity(0.7), size: 15),
+                    ),
+                  ),
+                ]),
+
+                const SizedBox(height: 20),
+                Container(height: 1, color: Colors.white.withOpacity(0.08)),
+                const SizedBox(height: 20),
+
+                // Contact details
+                _detailRow(Icons.phone_rounded,       'Phone',    '+63 912 345 6789'),
+                const SizedBox(height: 14),
+                _detailRow(Icons.email_outlined,      'Email',    'kierstudious@gmail.com'),
+                const SizedBox(height: 14),
+                _detailRow(Icons.location_on_outlined, 'Office',  'Taguig City, Metro Manila\nPhilippines'),
+
+                const SizedBox(height: 20),
+                Container(height: 1, color: Colors.white.withOpacity(0.08)),
+                const SizedBox(height: 16),
+
+                // 24hr guarantee
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(10),
+                    color: const Color(0xFF00C6FF).withOpacity(0.08),
+                    border: Border.all(color: const Color(0xFF00C6FF).withOpacity(0.2)),
+                  ),
+                  child: Row(children: [
+                    const Icon(Icons.check_circle_outline_rounded, color: Color(0xFF00C6FF), size: 16),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Guaranteed response within 24 hours 😊',
+                        style: TextStyle(color: Colors.white.withOpacity(0.75),
+                            fontSize: 12, fontStyle: FontStyle.italic, height: 1.4),
+                      ),
+                    ),
+                  ]),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _detailRow(IconData icon, String label, String value) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: 34, height: 34,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: const Color(0xFF00C6FF).withOpacity(0.1),
+            border: Border.all(color: const Color(0xFF00C6FF).withOpacity(0.25)),
+          ),
+          child: Icon(icon, color: const Color(0xFF00C6FF), size: 15),
+        ),
+        const SizedBox(width: 12),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(label, style: TextStyle(color: Colors.white.withOpacity(0.4),
+                fontSize: 10, letterSpacing: 0.8)),
+            const SizedBox(height: 2),
+            Text(value, style: const TextStyle(color: Colors.white,
+                fontSize: 13, fontWeight: FontWeight.w500, height: 1.4)),
+          ],
+        ),
+      ],
+    );
+  }
+
+  // ── Form ───────────────────────────────────────────────────────────────────
+  Widget _buildForm() {
+    return Form(
+      key: _formKey,
+      child: Column(
+        children: [
+          _formField(controller: _nameCtrl, label: 'Your Name', icon: Icons.person_outline),
+          const SizedBox(height: 14),
+          _formField(controller: _emailCtrl, label: 'Email Address', icon: Icons.email_outlined,
+              keyboardType: TextInputType.emailAddress,
+              validator: (v) => v != null && v.contains('@') ? null : 'Enter a valid email'),
+          const SizedBox(height: 14),
+          _formField(controller: _messageCtrl, label: 'Message', icon: Icons.message_outlined,
+              maxLines: 5, minLines: 4),
+          const SizedBox(height: 20),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton(
+              onPressed: () {
+                if (_formKey.currentState!.validate()) setState(() => _formSent = true);
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF299FF1),
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                elevation: 0,
+              ),
+              child: const Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                Icon(Icons.send_rounded, size: 16),
+                SizedBox(width: 8),
+                Text('Send Message', style: TextStyle(fontWeight: FontWeight.w600,
+                    fontSize: 14, letterSpacing: 0.5)),
+              ]),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSentState() {
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 64, height: 64,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: const Color(0xFF299FF1).withOpacity(0.15),
+              border: Border.all(color: const Color(0xFF299FF1).withOpacity(0.5)),
+            ),
+            child: const Icon(Icons.check_rounded, color: Color(0xFF00C6FF), size: 32),
+          ),
+          const SizedBox(height: 16),
+          const Text('Message Sent!',
+              style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 8),
+          Text("I'll get back to you within 24 hours 😊",
+              style: TextStyle(color: Colors.white.withOpacity(0.5), fontSize: 13)),
+          const SizedBox(height: 24),
+          TextButton(
+            onPressed: () {
+              _nameCtrl.clear(); _emailCtrl.clear(); _messageCtrl.clear();
+              setState(() => _formSent = false);
+            },
+            child: const Text('Send another', style: TextStyle(color: Color(0xFF299FF1))),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _formField({
+    required TextEditingController controller,
+    required String label,
+    required IconData icon,
+    TextInputType? keyboardType,
+    String? Function(String?)? validator,
+    int maxLines = 1,
+    int minLines = 1,
+  }) {
+    return TextFormField(
+      controller: controller,
+      keyboardType: keyboardType,
+      maxLines: maxLines, minLines: minLines,
+      style: const TextStyle(color: Colors.white, fontSize: 13),
+      validator: validator ?? (v) => v != null && v.isNotEmpty ? null : 'Required',
+      decoration: InputDecoration(
+        labelText: label,
+        labelStyle: TextStyle(color: Colors.white.withOpacity(0.4), fontSize: 13),
+        prefixIcon: Icon(icon, color: const Color(0xFF299FF1).withOpacity(0.7), size: 18),
+        filled: true, fillColor: Colors.white.withOpacity(0.04),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(color: Colors.white.withOpacity(0.1))),
+        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12),
+            borderSide: const BorderSide(color: Color(0xFF299FF1), width: 1.5)),
+        errorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(color: Colors.redAccent.withOpacity(0.6))),
+        focusedErrorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12),
+            borderSide: const BorderSide(color: Colors.redAccent, width: 1.5)),
+      ),
+    );
+  }
+
+  Widget _sectionLabel(String text) {
+    return Row(children: [
+      Container(width: 3, height: 12, color: const Color(0xFF00C6FF),
+          margin: const EdgeInsets.only(right: 8)),
+      Text(text, style: TextStyle(color: const Color(0xFF299FF1).withOpacity(0.8),
+          fontSize: 10, letterSpacing: 3, fontWeight: FontWeight.w600)),
+    ]);
+  }
+}
+
+// ── Painters ──────────────────────────────────────────────────────────────────
+
+class _MapGridPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p = Paint()..color=const Color(0xFF299FF1).withOpacity(0.06)..strokeWidth=0.5;
+    for (int i=0;i<=12;i++) { final x=i*size.width/12; canvas.drawLine(Offset(x,0),Offset(x,size.height),p); }
+    for (int i=0;i<=8;i++)  { final y=i*size.height/8;  canvas.drawLine(Offset(0,y),Offset(size.width,y),p); }
+  }
+  @override bool shouldRepaint(_MapGridPainter old) => false;
+}
+
+class _PinLinePainter extends CustomPainter {
+  final List<_MapPin> pins;
+  final int activeIndex;
+  final double mapW, mapH, lngMin, lngMax, latMin, latMax;
+  _PinLinePainter({required this.pins, required this.activeIndex,
+      required this.mapW, required this.mapH,
+      required this.lngMin, required this.lngMax,
+      required this.latMin, required this.latMax});
+
+  Offset _toPixel(_MapPin p) => Offset(
+    (p.lng-lngMin)/(lngMax-lngMin)*mapW,
+    (1.0-(p.lat-latMin)/(latMax-latMin))*mapH,
+  );
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final home = pins.firstWhere((p) => p.isHome);
+    final homePos = _toPixel(home);
+    for (int i = 0; i < pins.length; i++) {
+      if (pins[i].isHome) continue;
+      final pos = _toPixel(pins[i]);
+      final isActive = i == activeIndex;
+      final paint = Paint()
+        ..color=const Color(0xFF299FF1).withOpacity(isActive ? 0.4 : 0.12)
+        ..strokeWidth=isActive ? 1.2 : 0.6
+        ..style=PaintingStyle.stroke;
+      final path = Path();
+      path.moveTo(homePos.dx, homePos.dy);
+      final ctrl = Offset((homePos.dx+pos.dx)/2, (homePos.dy+pos.dy)/2 - 30);
+      path.quadraticBezierTo(ctrl.dx, ctrl.dy, pos.dx, pos.dy);
+      canvas.drawPath(path, paint);
+    }
+  }
+  @override bool shouldRepaint(_PinLinePainter old) => old.activeIndex != activeIndex;
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+-----------------------
+2nd design
+--------------------------------
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+import 'dart:async';
+import 'dart:math';
+import 'package:flutter/material.dart';
+import '../widget/navbar.dart';
+import 'dart:ui';
+
+// ── Space background ──────────────────────────────────────────────────────────
+class _Star {
+  final double x, y, radius, twinkleSpeed;
+  double opacity; bool increasing;
+  _Star({required this.x, required this.y, required this.radius,
+      required this.twinkleSpeed, required this.opacity, required this.increasing});
+}
+class _Spaceship {
+  double x, y, speedX, speedY, angle; final double size;
+  _Spaceship({required this.x, required this.y, required this.speedX,
+      required this.speedY, required this.angle, required this.size});
+}
+class _SpacePainter extends CustomPainter {
+  final List<_Star> stars; final List<_Spaceship> ships;
+  _SpacePainter(this.stars, this.ships);
+  @override
+  void paint(Canvas canvas, Size size) {
+    for (final s in stars) {
+      canvas.drawCircle(Offset(s.x*size.width, s.y*size.height), s.radius*2.5,
+          Paint()..color=Colors.white.withOpacity(s.opacity*0.3)..maskFilter=const MaskFilter.blur(BlurStyle.normal,2));
+      canvas.drawCircle(Offset(s.x*size.width, s.y*size.height), s.radius,
+          Paint()..color=Colors.white.withOpacity(s.opacity));
+    }
+    for (final ship in ships) {
+      canvas.save(); canvas.translate(ship.x*size.width, ship.y*size.height); canvas.rotate(ship.angle);
+      canvas.drawPath(Path()..moveTo(-ship.size*2.5,-ship.size*0.25)..lineTo(-ship.size*0.6,0)..lineTo(-ship.size*2.5,ship.size*0.25)..close(),
+          Paint()..shader=LinearGradient(colors:[const Color(0xFF00CFFF).withOpacity(0.0),const Color(0xFF299FF1).withOpacity(0.6)])
+              .createShader(Rect.fromLTWH(-ship.size*2.5,-ship.size*0.3,ship.size*2.5,ship.size*0.6)));
+      canvas.drawOval(Rect.fromCenter(center:Offset.zero,width:ship.size*2.2,height:ship.size*0.8),
+          Paint()..color=const Color(0xFF299FF1).withOpacity(0.25)..maskFilter=MaskFilter.blur(BlurStyle.normal,ship.size));
+      canvas.drawPath(Path()..moveTo(ship.size*1.1,0)..lineTo(-ship.size*0.6,-ship.size*0.45)..lineTo(-ship.size*0.9,0)..lineTo(-ship.size*0.6,ship.size*0.45)..close(),
+          Paint()..color=const Color(0xFFD0EEFF));
+      canvas.drawOval(Rect.fromCenter(center:Offset(ship.size*0.1,0),width:ship.size*0.7,height:ship.size*0.4),
+          Paint()..color=const Color(0xFF80D8FF).withOpacity(0.9));
+      final wp=Paint()..color=const Color(0xFF90CAF9);
+      canvas.drawPath(Path()..moveTo(ship.size*0.1,-ship.size*0.45)..lineTo(-ship.size*0.5,-ship.size*1.1)..lineTo(-ship.size*0.85,-ship.size*0.45)..close(),wp);
+      canvas.drawPath(Path()..moveTo(ship.size*0.1,ship.size*0.45)..lineTo(-ship.size*0.5,ship.size*1.1)..lineTo(-ship.size*0.85,ship.size*0.45)..close(),wp);
+      canvas.drawOval(Rect.fromCenter(center:Offset(-ship.size*0.85,0),width:ship.size*0.3,height:ship.size*0.35),
+          Paint()..color=const Color(0xFF42A5F5));
+      canvas.restore();
+    }
+  }
+  @override bool shouldRepaint(_SpacePainter old) => true;
+}
+
+// ── Location data ─────────────────────────────────────────────────────────────
+// Map viewport: longitude 100°E–160°E, latitude 45°S–35°N
+// nx = (lon - 100) / 60,  ny = (35 - lat) / 80
+class _Location {
+  final String country, city, detail;
+  final double nx, ny; // normalized 0-1 in our viewport
+  const _Location({required this.country, required this.city,
+      required this.detail, required this.nx, required this.ny});
+}
+
+double _nx(double lon) => (lon - 100.0) / 60.0;
+double _ny(double lat) => (35.0 - lat) / 80.0;
+
+final _locations = [
+  // Philippines
+  _Location(country:'Philippines', city:'Isabela',
+      detail:'Cagayan Valley, Luzon', nx:_nx(121.97), ny:_ny(16.97)),
+  _Location(country:'Philippines', city:'Manila',
+      detail:'National Capital Region', nx:_nx(120.98), ny:_ny(14.60)),
+  _Location(country:'Philippines', city:'Escalante',
+      detail:'Negros Occidental', nx:_nx(123.50), ny:_ny(10.83)),
+  // Hong Kong
+  _Location(country:'Hong Kong', city:'HKIA',
+      detail:'HK Intl Airport, Lantau Island', nx:_nx(113.92), ny:_ny(22.31)),
+  // Australia
+  _Location(country:'Australia', city:'Brisbane',
+      detail:'Queensland, Australia', nx:_nx(153.03), ny:_ny(-27.47)),
+  _Location(country:'Australia', city:'Gold Coast',
+      detail:'Queensland, Australia', nx:_nx(153.43), ny:_ny(-28.02)),
+];
+
+const _countryColors = {
+  'Philippines': Color(0xFF00C6FF),
+  'Hong Kong':   Color(0xFF40E0D0),
+  'Australia':   Color(0xFF4FC3F7),
+};
+
+// ── Screen ────────────────────────────────────────────────────────────────────
+class ContactScreen extends StatefulWidget {
+  const ContactScreen({super.key});
+  @override State<ContactScreen> createState() => _ContactScreenState();
+}
+
+class _ContactScreenState extends State<ContactScreen> with TickerProviderStateMixin {
+  final List<_Star> _stars = [];
+  final List<_Spaceship> _ships = [];
+  final Random _rng = Random();
+  Timer? _starTimer, _shipTimer;
+
+  _Location? _selected;
+  String _activeCountry = 'Philippines';
+
+  late List<AnimationController> _pinControllers;
+  late List<Animation<double>> _pinPulse;
+  late AnimationController _cardController;
+  late Animation<double> _cardAnim;
+
+  @override
+  void initState() {
+    super.initState();
+    for (int i=0;i<130;i++) {
+      _stars.add(_Star(x:_rng.nextDouble(),y:_rng.nextDouble(),
+          radius:_rng.nextDouble()*1.1+0.3,twinkleSpeed:_rng.nextDouble()*0.015+0.005,
+          opacity:_rng.nextDouble(),increasing:_rng.nextBool()));
+    }
+    for (int i=0;i<3;i++) _spawnShip();
+    _starTimer=Timer.periodic(const Duration(milliseconds:50),(_){
+      if (!mounted) return;
+      setState((){
+        for (final s in _stars) {
+          if (s.increasing){s.opacity+=s.twinkleSpeed;if(s.opacity>=1.0){s.opacity=1.0;s.increasing=false;}}
+          else{s.opacity-=s.twinkleSpeed;if(s.opacity<=0.1){s.opacity=0.1;s.increasing=true;}}
+        }
+      });
+    });
+    _shipTimer=Timer.periodic(const Duration(milliseconds:16),(_){
+      if (!mounted) return;
+      setState((){
+        for (int i=_ships.length-1;i>=0;i--){
+          _ships[i].x+=_ships[i].speedX; _ships[i].y+=_ships[i].speedY;
+          if(_ships[i].x>1.2||_ships[i].x<-0.2||_ships[i].y>1.2||_ships[i].y<-0.2){_ships.removeAt(i);_spawnShip();}
+        }
+      });
+    });
+
+    _pinControllers = List.generate(_locations.length, (i) =>
+        AnimationController(vsync:this, duration:const Duration(milliseconds:1800))..repeat(reverse:true));
+    for (int i=0;i<_pinControllers.length;i++) {
+      Future.delayed(Duration(milliseconds:i*270), (){
+        if (mounted) _pinControllers[i].forward();
+      });
+    }
+    _pinPulse = _pinControllers.map((c) =>
+        Tween<double>(begin:0.0,end:1.0).animate(CurvedAnimation(parent:c,curve:Curves.easeInOut))
+    ).toList();
+
+    _cardController = AnimationController(vsync:this, duration:const Duration(milliseconds:340));
+    _cardAnim = CurvedAnimation(parent:_cardController, curve:Curves.easeOutCubic);
+
+    // Default selection
+    _selected = _locations[1]; // Manila
+  }
+
+  void _spawnShip() {
+    final e=_rng.nextInt(4); double x=0,y=0,angle=0,sx=0,sy=0;
+    final sp=_rng.nextDouble()*0.0012+0.0004;
+    switch(e){
+      case 0:x=-0.1;y=_rng.nextDouble();angle=_rng.nextDouble()*0.4-0.2;sx=sp;sy=(_rng.nextDouble()-0.5)*sp*0.5;break;
+      case 1:x=1.1;y=_rng.nextDouble();angle=pi+_rng.nextDouble()*0.4-0.2;sx=-sp;sy=(_rng.nextDouble()-0.5)*sp*0.5;break;
+      case 2:x=_rng.nextDouble();y=-0.1;angle=pi/2+_rng.nextDouble()*0.4-0.2;sx=(_rng.nextDouble()-0.5)*sp*0.5;sy=sp;break;
+      default:x=_rng.nextDouble();y=1.1;angle=-pi/2+_rng.nextDouble()*0.4-0.2;sx=(_rng.nextDouble()-0.5)*sp*0.5;sy=-sp;break;
+    }
+    _ships.add(_Spaceship(x:x,y:y,speedX:sx,speedY:sy,angle:angle,size:_rng.nextDouble()*6+6));
+  }
+
+  @override
+  void dispose() {
+    _starTimer?.cancel(); _shipTimer?.cancel();
+    for (final c in _pinControllers) c.dispose();
+    _cardController.dispose();
+    super.dispose();
+  }
+
+  void _selectLocation(_Location loc) {
+    setState(() { _selected = loc; _activeCountry = loc.country; });
+    _cardController.forward(from:0);
+  }
+
+  void _selectCountry(String country) {
+    final first = _locations.firstWhere((l) => l.country == country);
+    _selectLocation(first);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final size = MediaQuery.of(context).size;
+    final countries = ['Philippines','Hong Kong','Australia'];
+
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: NavBar(activePage:'Contact'),
+      body: Stack(
+        children: [
+          Positioned.fill(child:CustomPaint(painter:_SpacePainter(_stars,_ships))),
+          Row(
+            children: [
+              // ── SIDEBAR ──
+              Container(
+                width: 200,
+                margin: const EdgeInsets.all(20),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(16),
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX:18,sigmaY:18),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(16),
+                        gradient: LinearGradient(begin:Alignment.topLeft,end:Alignment.bottomRight,colors:[
+                          const Color(0xFF00C6FF).withOpacity(0.10),
+                          const Color(0xFF003EA0).withOpacity(0.14),
+                          Colors.black.withOpacity(0.55),
+                        ]),
+                        border: Border.all(color:Colors.white.withOpacity(0.10),width:1),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(20,24,20,16),
+                            child: Text('LOCATIONS', style: TextStyle(
+                                color:const Color(0xFF00C6FF).withOpacity(0.8),
+                                fontSize:10,fontWeight:FontWeight.w700,letterSpacing:3)),
+                          ),
+                          const Divider(color:Colors.white12,height:1),
+                          const SizedBox(height:8),
+                          ...countries.map((c) => _sidebarGroup(c)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+
+              // ── MAP ──
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.only(top:20,bottom:20,right:20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(left:8,bottom:14),
+                        child: Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+                          Text('ASIA-PACIFIC OFFICES', style:TextStyle(
+                              color:const Color(0xFF00C6FF).withOpacity(0.7),
+                              fontSize:10,letterSpacing:4,fontWeight:FontWeight.w600)),
+                          const SizedBox(height:4),
+                          const Text('Our Locations', style:TextStyle(
+                              color:Colors.white,fontSize:24,fontWeight:FontWeight.bold)),
+                        ]),
+                      ),
+                      Expanded(
+                        child: Stack(
+                          children: [
+                            // Map widget
+                            Positioned.fill(
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(16),
+                                child: _AsiaPacificMap(
+                                  locations: _locations,
+                                  pinPulse: _pinPulse,
+                                  selected: _selected,
+                                  onTap: _selectLocation,
+                                ),
+                              ),
+                            ),
+                            // Info card
+                            if (_selected != null)
+                              Positioned(
+                                left:16, bottom:16,
+                                child: ScaleTransition(scale:_cardAnim,
+                                  child: FadeTransition(opacity:_cardAnim,
+                                      child:_infoCard(_selected!))),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _sidebarGroup(String country) {
+    final cities = _locations.where((l)=>l.country==country).toList();
+    final color = _countryColors[country] ?? const Color(0xFF00C6FF);
+    final isActive = _activeCountry == country;
+    return Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+      GestureDetector(
+        onTap:()=>_selectCountry(country),
+        child: Container(
+          margin:const EdgeInsets.symmetric(horizontal:12,vertical:4),
+          padding:const EdgeInsets.symmetric(horizontal:12,vertical:8),
+          decoration:BoxDecoration(
+            borderRadius:BorderRadius.circular(8),
+            color:isActive?color.withOpacity(0.15):Colors.transparent,
+            border:isActive?Border.all(color:color.withOpacity(0.35),width:1):null,
+          ),
+          child:Row(children:[
+            Container(width:8,height:8,decoration:BoxDecoration(shape:BoxShape.circle,color:isActive?color:Colors.white24)),
+            const SizedBox(width:10),
+            Text(country,style:TextStyle(color:isActive?Colors.white:Colors.white54,
+                fontSize:13,fontWeight:isActive?FontWeight.w600:FontWeight.w400)),
+          ]),
+        ),
+      ),
+      ...cities.map((loc){
+        final isSel = _selected==loc;
+        return GestureDetector(
+          onTap:()=>_selectLocation(loc),
+          child:Container(
+            margin:const EdgeInsets.only(left:32,right:12,bottom:2),
+            padding:const EdgeInsets.symmetric(horizontal:10,vertical:6),
+            decoration:BoxDecoration(
+              borderRadius:BorderRadius.circular(6),
+              color:isSel?color.withOpacity(0.12):Colors.transparent,
+            ),
+            child:Text(loc.city,style:TextStyle(
+                color:isSel?color:Colors.white38,
+                fontSize:11,fontWeight:isSel?FontWeight.w500:FontWeight.w400)),
+          ),
+        );
+      }),
+      const SizedBox(height:6),
+    ]);
+  }
+
+  Widget _infoCard(_Location loc) {
+    final color = _countryColors[loc.country] ?? const Color(0xFF00C6FF);
+    return ClipRRect(
+      borderRadius:BorderRadius.circular(14),
+      child:BackdropFilter(
+        filter:ImageFilter.blur(sigmaX:24,sigmaY:24),
+        child:Container(
+          width:240,
+          padding:const EdgeInsets.all(18),
+          decoration:BoxDecoration(
+            borderRadius:BorderRadius.circular(14),
+            gradient:LinearGradient(begin:Alignment.topLeft,end:Alignment.bottomRight,colors:[
+              color.withOpacity(0.18),
+              const Color(0xFF003EA0).withOpacity(0.22),
+              Colors.black.withOpacity(0.65),
+            ]),
+            border:Border.all(color:color.withOpacity(0.40),width:1.2),
+            boxShadow:[BoxShadow(color:color.withOpacity(0.15),blurRadius:30,spreadRadius:4)],
+          ),
+          child:Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisSize:MainAxisSize.min,children:[
+            Row(children:[
+              Container(width:8,height:8,decoration:BoxDecoration(shape:BoxShape.circle,color:color)),
+              const SizedBox(width:8),
+              Text(loc.country.toUpperCase(),style:TextStyle(color:color,fontSize:9,fontWeight:FontWeight.w700,letterSpacing:2)),
+            ]),
+            const SizedBox(height:8),
+            Text(loc.city,style:const TextStyle(color:Colors.white,fontSize:18,fontWeight:FontWeight.bold)),
+            const SizedBox(height:4),
+            Container(width:24,height:1.5,color:color),
+            const SizedBox(height:8),
+            Text(loc.detail,style:TextStyle(color:Colors.white.withOpacity(0.60),fontSize:12,height:1.5)),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+// ── Asia-Pacific Map ──────────────────────────────────────────────────────────
+// Viewport: lon 100°E–160°E, lat 45°S–38°N
+// nx=(lon-100)/60  ny=(38-lat)/83
+
+class _AsiaPacificMap extends StatelessWidget {
+  final List<_Location> locations;
+  final List<Animation<double>> pinPulse;
+  final _Location? selected;
+  final void Function(_Location) onTap;
+  const _AsiaPacificMap({required this.locations,required this.pinPulse,required this.selected,required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(16),
+        color: const Color(0xFF020C18),
+        border: Border.all(color:Colors.white.withOpacity(0.08),width:1),
+      ),
+      child: LayoutBuilder(
+        builder:(context,constraints){
+          final w=constraints.maxWidth, h=constraints.maxHeight;
+          return Stack(
+            children:[
+              // Faint graticule grid
+              CustomPaint(size:Size(w,h), painter:_GraticulePainter()),
+              // Land masses
+              CustomPaint(size:Size(w,h), painter:_AsiaPacLandPainter()),
+              // Pins
+              ...List.generate(locations.length,(i){
+                final loc=locations[i];
+                final px=loc.nx*w, py=loc.ny*h;
+                final color=_countryColors[loc.country]??const Color(0xFF00C6FF);
+                final isSel=selected==loc;
+                return Positioned(
+                  left:px-18, top:py-18,
+                  child:GestureDetector(
+                    onTap:()=>onTap(loc),
+                    child:AnimatedBuilder(
+                      animation:pinPulse[i],
+                      builder:(_,__){
+                        final p=pinPulse[i].value;
+                        return SizedBox(width:36,height:36,
+                          child:Stack(alignment:Alignment.center,children:[
+                            // outer pulse
+                            Container(
+                              width:10+p*(isSel?26:16),
+                              height:10+p*(isSel?26:16),
+                              decoration:BoxDecoration(
+                                shape:BoxShape.circle,
+                                color:color.withOpacity((1-p)*(isSel?0.40:0.20)),
+                              ),
+                            ),
+                            // mid ring
+                            Container(
+                              width:isSel?16:11, height:isSel?16:11,
+                              decoration:BoxDecoration(
+                                shape:BoxShape.circle,
+                                color:color.withOpacity(0.25),
+                                border:Border.all(color:color.withOpacity(0.80),width:1.4),
+                              ),
+                            ),
+                            // core
+                            Container(
+                              width:isSel?8:5, height:isSel?8:5,
+                              decoration:BoxDecoration(
+                                shape:BoxShape.circle, color:color,
+                                boxShadow:[BoxShadow(color:color.withOpacity(0.85),blurRadius:7,spreadRadius:1)],
+                              ),
+                            ),
+                          ]),
+                        );
+                      },
+                    ),
+                  ),
+                );
+              }),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+// ── Graticule (lat/lon grid) ──────────────────────────────────────────────────
+class _GraticulePainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p = Paint()..color=Colors.white.withOpacity(0.05)..strokeWidth=0.6;
+    // Every 10° lon: 100,110,120,130,140,150,160
+    for (double lon=100;lon<=160;lon+=10) {
+      final x=((lon-100)/60)*size.width;
+      canvas.drawLine(Offset(x,0),Offset(x,size.height),p);
+    }
+    // Every 10° lat: 38,28,18,8,-2,-12,-22,-32,-42
+    for (double lat=38;lat>=-45;lat-=10) {
+      final y=((38-lat)/83)*size.height;
+      canvas.drawLine(Offset(0,y),Offset(size.width,y),p);
+    }
+    // Labels
+    final tp = TextPainter(textDirection: TextDirection.ltr);
+    for (double lon=100;lon<=160;lon+=10) {
+      final x=((lon-100)/60)*size.width;
+      tp.text=TextSpan(text:'${lon.toInt()}°E',style:TextStyle(color:Colors.white.withOpacity(0.18),fontSize:9));
+      tp.layout(); tp.paint(canvas,Offset(x+2,2));
+    }
+    for (double lat=30;lat>=-40;lat-=10) {
+      final y=((38-lat)/83)*size.height;
+      tp.text=TextSpan(text:'${lat.toInt()}°${lat>=0?"N":"S"}',style:TextStyle(color:Colors.white.withOpacity(0.18),fontSize:9));
+      tp.layout(); tp.paint(canvas,Offset(2,y-10));
+    }
+  }
+  @override bool shouldRepaint(_) => false;
+}
+
+// ── Land painter ─────────────────────────────────────────────────────────────
+// Uses real approximate coastline polygons scaled to our viewport
+// Viewport: lon 100–160 → nx=0..1,  lat 38..(–45) → ny=0..1
+// nx=(lon-100)/60   ny=(38-lat)/83
+class _AsiaPacLandPainter extends CustomPainter {
+
+  Offset _p(double lon, double lat, Size s) =>
+      Offset(((lon-100)/60)*s.width, ((38-lat)/83)*s.height);
+
+  Path _poly(List<List<double>> pts, Size s) {
+    final path = Path();
+    for (int i=0;i<pts.length;i++) {
+      final o = _p(pts[i][0], pts[i][1], s);
+      if (i==0) path.moveTo(o.dx,o.dy); else path.lineTo(o.dx,o.dy);
+    }
+    path.close();
+    return path;
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final fill = Paint()..style=PaintingStyle.fill;
+    final stroke = Paint()..style=PaintingStyle.stroke..strokeWidth=0.7;
+
+    void draw(Path path, Color base, {double fillAlpha=0.22, double strokeAlpha=0.50}) {
+      canvas.drawPath(path, fill..color=base.withOpacity(fillAlpha));
+      canvas.drawPath(path, stroke..color=base.withOpacity(strokeAlpha));
+    }
+
+    const land = Color(0xFF1A3A5C);
+    const phColor = Color(0xFF00C6FF);
+    const hkColor = Color(0xFF40E0D0);
+    const auColor = Color(0xFF4FC3F7);
+
+    // ── Mainland China / East Asia ────────────────────────────────────────
+    draw(_poly([[100,38],[122,38],[125,34],[122,30],[118,25],[114,23],[108,20],[106,18],[108,15],[112,10],[108,5],[104,2],[102,5],[100,10],[100,38]], size), land);
+
+    // ── Korean Peninsula ─────────────────────────────────────────────────
+    draw(_poly([[126,38],[130,38],[131,35],[129,33],[126,35]], size), land);
+
+    // ── Japan (Honshu rough) ─────────────────────────────────────────────
+    draw(_poly([[130,31],[131,33],[135,35],[138,36],[141,38],[141,36],[138,34],[135,33],[132,32],[130,31]], size), land);
+    // Kyushu
+    draw(_poly([[130,31],[131,32],[132,31],[130,30]], size), land);
+    // Shikoku
+    draw(_poly([[132,34],[134,34],[134,33],[132,33]], size), land);
+
+    // ── Taiwan ───────────────────────────────────────────────────────────
+    draw(_poly([[120,25.3],[121.5,25],[122,24],[121.5,22.5],[120,22.5],[120,25.3]], size), land, fillAlpha:0.30);
+
+    // ── Indochina / Thailand / Vietnam ───────────────────────────────────
+    draw(_poly([[100,18],[106,18],[108,15],[108,10],[105,10],[103,12],[100,15]], size), land);
+    draw(_poly([[103,2],[104,5],[108,5],[108,2],[103,2]], size), land); // Malaysia peninsula
+
+    // ── Indonesia (partial: Sumatra, Java, Kalimantan, Sulawesi) ─────────
+    // Sumatra
+    draw(_poly([[100,6],[104,5],[106,2],[106,0],[104,-2],[100,-4],[100,6]], size), land);
+    // Java
+    draw(_poly([[105,-6],[108,-6],[111,-7],[114,-7],[108,-8],[105,-7]], size), land);
+    // Kalimantan (Borneo)
+    draw(_poly([[108,2],[112,4],[118,4],[118,2],[116,0],[114,-2],[110,-4],[108,-2],[108,2]], size), land);
+    // Sulawesi rough
+    draw(_poly([[120,2],[124,2],[125,0],[124,-2],[122,-4],[120,-2],[119,0],[120,2]], size), land);
+    // Papua New Guinea
+    draw(_poly([[131,-2],[138,-2],[142,-4],[142,-8],[138,-8],[134,-6],[131,-5]], size), land);
+
+    // ── Philippines (main islands) ────────────────────────────────────────
+    // Luzon
+    draw(_poly([[118,18.5],[120,18.5],[122,17],[122,14],[120,12],[118,12],[117,14],[118,16],[118,18.5]], size),
+        phColor, fillAlpha:0.30, strokeAlpha:0.65);
+    // Visayas (grouped)
+    draw(_poly([[120,11],[123,11],[124,10],[122,9],[120,9],[119,10]], size),
+        phColor, fillAlpha:0.28, strokeAlpha:0.60);
+    // Mindanao
+    draw(_poly([[123,9],[126,9],[126,7],[124,6],[122,7],[121,8],[123,9]], size),
+        phColor, fillAlpha:0.28, strokeAlpha:0.60);
+    // Palawan
+    draw(_poly([[117,10],[120,10],[120,8],[118,8],[117,9]], size),
+        phColor, fillAlpha:0.22, strokeAlpha:0.50);
+
+    // ── Hong Kong (dot highlight) ─────────────────────────────────────────
+    final hkPath = Path()..addOval(Rect.fromCenter(
+        center:_p(114.1,22.3,size), width:size.width*0.018, height:size.height*0.014));
+    draw(hkPath, hkColor, fillAlpha:0.45, strokeAlpha:0.80);
+
+    // ── Australia ────────────────────────────────────────────────────────
+    // Main continent
+    draw(_poly([
+      [114,-22],[116,-20],[122,-18],[126,-14],[130,-12],[136,-12],[138,-14],
+      [140,-18],[142,-20],[145,-18],[148,-20],[152,-24],[154,-28],[154,-32],
+      [152,-36],[148,-38],[144,-38],[140,-36],[136,-34],[130,-32],[124,-28],
+      [114,-28],[113,-26],[114,-22]
+    ], size), auColor, fillAlpha:0.28, strokeAlpha:0.60);
+    // Cape York
+    draw(_poly([[142,-12],[144,-14],[146,-18],[144,-20],[142,-18],[140,-14],[142,-12]], size),
+        auColor, fillAlpha:0.28, strokeAlpha:0.60);
+    // Tasmania
+    draw(_poly([[144,-40],[148,-40],[148,-43],[144,-43]], size),
+        auColor, fillAlpha:0.22, strokeAlpha:0.50);
+
+    // ── New Zealand ───────────────────────────────────────────────────────
+    draw(_poly([[172,-34],[174,-36],[176,-38],[174,-40],[172,-40],[170,-38],[172,-34]], size), land);
+    draw(_poly([[168,-44],[170,-44],[172,-46],[170,-46],[168,-44]], size), land);
+  }
+
+  @override bool shouldRepaint(_) => false;
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+--------------------------------
+3rd design
+--------------------------------
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+import 'dart:async';
+import 'dart:math';
+import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart' hide Path;
+import 'package:url_launcher/url_launcher.dart';
+import '../widget/navbar.dart';
+import 'dart:ui';
+
+// ── Space background ──────────────────────────────────────────────────────────
+class _Star {
+  final double x, y, radius, twinkleSpeed;
+  double opacity; bool increasing;
+  _Star({required this.x, required this.y, required this.radius,
+      required this.twinkleSpeed, required this.opacity, required this.increasing});
+}
+class _Spaceship {
+  double x, y, speedX, speedY, angle; final double size;
+  _Spaceship({required this.x, required this.y, required this.speedX,
+      required this.speedY, required this.angle, required this.size});
+}
+class _SpacePainter extends CustomPainter {
+  final List<_Star> stars; final List<_Spaceship> ships;
+  _SpacePainter(this.stars, this.ships);
+  @override
+  void paint(Canvas canvas, Size size) {
+    for (final s in stars) {
+      canvas.drawCircle(Offset(s.x*size.width, s.y*size.height), s.radius*2.5,
+          Paint()..color=Colors.white.withOpacity(s.opacity*0.3)..maskFilter=const MaskFilter.blur(BlurStyle.normal,2));
+      canvas.drawCircle(Offset(s.x*size.width, s.y*size.height), s.radius,
+          Paint()..color=Colors.white.withOpacity(s.opacity));
+    }
+    for (final ship in ships) {
+      canvas.save(); canvas.translate(ship.x*size.width, ship.y*size.height); canvas.rotate(ship.angle);
+      canvas.drawPath(Path()..moveTo(-ship.size*2.5,-ship.size*0.25)..lineTo(-ship.size*0.6,0)..lineTo(-ship.size*2.5,ship.size*0.25)..close(),
+          Paint()..shader=LinearGradient(colors:[const Color(0xFF00CFFF).withOpacity(0.0),const Color(0xFF299FF1).withOpacity(0.6)])
+              .createShader(Rect.fromLTWH(-ship.size*2.5,-ship.size*0.3,ship.size*2.5,ship.size*0.6)));
+      canvas.drawOval(Rect.fromCenter(center:Offset.zero,width:ship.size*2.2,height:ship.size*0.8),
+          Paint()..color=const Color(0xFF299FF1).withOpacity(0.25)..maskFilter=MaskFilter.blur(BlurStyle.normal,ship.size));
+      canvas.drawPath(Path()..moveTo(ship.size*1.1,0)..lineTo(-ship.size*0.6,-ship.size*0.45)..lineTo(-ship.size*0.9,0)..lineTo(-ship.size*0.6,ship.size*0.45)..close(),
+          Paint()..color=const Color(0xFFD0EEFF));
+      canvas.drawOval(Rect.fromCenter(center:Offset(ship.size*0.1,0),width:ship.size*0.7,height:ship.size*0.4),
+          Paint()..color=const Color(0xFF80D8FF).withOpacity(0.9));
+      final wp=Paint()..color=const Color(0xFF90CAF9);
+      canvas.drawPath(Path()..moveTo(ship.size*0.1,-ship.size*0.45)..lineTo(-ship.size*0.5,-ship.size*1.1)..lineTo(-ship.size*0.85,-ship.size*0.45)..close(),wp);
+      canvas.drawPath(Path()..moveTo(ship.size*0.1,ship.size*0.45)..lineTo(-ship.size*0.5,ship.size*1.1)..lineTo(-ship.size*0.85,ship.size*0.45)..close(),wp);
+      canvas.drawOval(Rect.fromCenter(center:Offset(-ship.size*0.85,0),width:ship.size*0.3,height:ship.size*0.35),
+          Paint()..color=const Color(0xFF42A5F5));
+      canvas.restore();
+    }
+  }
+  @override bool shouldRepaint(_SpacePainter old) => true;
+}
+
+// ── Data ──────────────────────────────────────────────────────────────────────
+class _PinData {
+  final String label, detail;
+  final LatLng pos;
+  const _PinData({required this.label, required this.detail, required this.pos});
+}
+
+class _CountryData {
+  final String name;
+  final LatLng center;
+  final double zoom;
+  final Color color;
+  final List<_PinData> pins;
+  const _CountryData({required this.name, required this.center, required this.zoom,
+      required this.color, required this.pins});
+}
+
+const _countries = [
+  _CountryData(
+    name: 'Philippines',
+    center: LatLng(12.5, 122.0),
+    zoom: 5.5,
+    color: Color(0xFF00C6FF),
+    pins: [
+      _PinData(label:'Isabela',   detail:'Cagayan Valley, Luzon',    pos:LatLng(16.97, 121.81)),
+      _PinData(label:'Manila',    detail:'National Capital Region',   pos:LatLng(14.60, 120.98)),
+      _PinData(label:'Escalante', detail:'Negros Occidental, Visayas',pos:LatLng(10.83, 123.50)),
+    ],
+  ),
+  _CountryData(
+    name: 'Hong Kong',
+    center: LatLng(22.30, 113.95),
+    zoom: 10.5,
+    color: Color(0xFF40E0D0),
+    pins: [
+      _PinData(label:'HKIA', detail:'Hong Kong Intl Airport, Lantau Island', pos:LatLng(22.308, 113.915)),
+    ],
+  ),
+  _CountryData(
+    name: 'Australia',
+    center: LatLng(-27.8, 153.2),
+    zoom: 7.5,
+    color: Color(0xFF4FC3F7),
+    pins: [
+      _PinData(label:'Brisbane',   detail:'Queensland, Australia',  pos:LatLng(-27.47, 153.03)),
+      _PinData(label:'Gold Coast', detail:'Queensland, Australia',  pos:LatLng(-28.02, 153.43)),
+    ],
+  ),
+];
+
+// ── Screen ────────────────────────────────────────────────────────────────────
+class ContactScreen extends StatefulWidget {
+  const ContactScreen({super.key});
+  @override State<ContactScreen> createState() => _ContactScreenState();
+}
+
+class _ContactScreenState extends State<ContactScreen> with TickerProviderStateMixin {
+  // Space bg
+  final List<_Star> _stars = [];
+  final List<_Spaceship> _ships = [];
+  final Random _rng = Random();
+  Timer? _starTimer, _shipTimer;
+
+  // Map
+  int _activeCountry = 0;
+  _PinData? _selectedPin;
+  late MapController _mapController;
+
+  // Pin pulse
+  late AnimationController _pulseController;
+  late Animation<double> _pulseAnim;
+
+  // Country switch
+  late AnimationController _switchController;
+  late Animation<double> _switchAnim;
+
+  // Form
+  final _nameCtrl    = TextEditingController();
+  final _emailCtrl   = TextEditingController();
+  final _messageCtrl = TextEditingController();
+  bool _sending = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _mapController = MapController();
+
+    for (int i=0;i<130;i++) {
+      _stars.add(_Star(x:_rng.nextDouble(),y:_rng.nextDouble(),
+          radius:_rng.nextDouble()*1.1+0.3, twinkleSpeed:_rng.nextDouble()*0.015+0.005,
+          opacity:_rng.nextDouble(), increasing:_rng.nextBool()));
+    }
+    for (int i=0;i<3;i++) _spawnShip();
+
+    _starTimer = Timer.periodic(const Duration(milliseconds:50), (_) {
+      if (!mounted) return;
+      setState((){
+        for (final s in _stars) {
+          if (s.increasing){s.opacity+=s.twinkleSpeed;if(s.opacity>=1.0){s.opacity=1.0;s.increasing=false;}}
+          else{s.opacity-=s.twinkleSpeed;if(s.opacity<=0.1){s.opacity=0.1;s.increasing=true;}}
+        }
+      });
+    });
+    _shipTimer = Timer.periodic(const Duration(milliseconds:16), (_) {
+      if (!mounted) return;
+      setState((){
+        for (int i=_ships.length-1;i>=0;i--){
+          _ships[i].x+=_ships[i].speedX; _ships[i].y+=_ships[i].speedY;
+          if(_ships[i].x>1.2||_ships[i].x<-0.2||_ships[i].y>1.2||_ships[i].y<-0.2){
+            _ships.removeAt(i); _spawnShip();
+          }
+        }
+      });
+    });
+
+    _pulseController = AnimationController(vsync:this, duration:const Duration(milliseconds:1600))..repeat(reverse:true);
+    _pulseAnim = Tween<double>(begin:0.0, end:1.0).animate(
+        CurvedAnimation(parent:_pulseController, curve:Curves.easeInOut));
+
+    _switchController = AnimationController(vsync:this, duration:const Duration(milliseconds:500));
+    _switchAnim = CurvedAnimation(parent:_switchController, curve:Curves.easeOutCubic);
+    _switchController.value = 1.0;
+  }
+
+  void _spawnShip() {
+    final e=_rng.nextInt(4); double x=0,y=0,angle=0,sx=0,sy=0;
+    final sp=_rng.nextDouble()*0.0012+0.0004;
+    switch(e){
+      case 0:x=-0.1;y=_rng.nextDouble();angle=_rng.nextDouble()*0.4-0.2;sx=sp;sy=(_rng.nextDouble()-0.5)*sp*0.5;break;
+      case 1:x=1.1;y=_rng.nextDouble();angle=pi+_rng.nextDouble()*0.4-0.2;sx=-sp;sy=(_rng.nextDouble()-0.5)*sp*0.5;break;
+      case 2:x=_rng.nextDouble();y=-0.1;angle=pi/2+_rng.nextDouble()*0.4-0.2;sx=(_rng.nextDouble()-0.5)*sp*0.5;sy=sp;break;
+      default:x=_rng.nextDouble();y=1.1;angle=-pi/2+_rng.nextDouble()*0.4-0.2;sx=(_rng.nextDouble()-0.5)*sp*0.5;sy=-sp;break;
+    }
+    _ships.add(_Spaceship(x:x,y:y,speedX:sx,speedY:sy,angle:angle,size:_rng.nextDouble()*6+6));
+  }
+
+  @override
+  void dispose() {
+    _starTimer?.cancel(); _shipTimer?.cancel();
+    _pulseController.dispose(); _switchController.dispose();
+    _nameCtrl.dispose(); _emailCtrl.dispose(); _messageCtrl.dispose();
+    super.dispose();
+  }
+
+  void _switchCountry(int idx) {
+    if (idx == _activeCountry) return;
+    _switchController.forward(from:0).then((_) {
+      setState(() { _activeCountry = idx; _selectedPin = null; });
+      final c = _countries[idx];
+      _mapController.move(c.center, c.zoom);
+    });
+  }
+
+  void _tapPin(_PinData pin) {
+    setState(() => _selectedPin = pin);
+    _mapController.move(pin.pos, _countries[_activeCountry].zoom + 1);
+  }
+
+  void _sendMessage() async {
+    if (_nameCtrl.text.isEmpty || _emailCtrl.text.isEmpty || _messageCtrl.text.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(backgroundColor: Colors.redAccent,
+            content: Text('Please fill all fields.', style: TextStyle(color: Colors.white))));
+      return;
+    }
+
+    setState(() => _sending = true);
+
+    final name    = _nameCtrl.text.trim();
+    final email   = _emailCtrl.text.trim();
+    final message = _messageCtrl.text.trim();
+
+    // Pre-filled professional email body
+    final subject = Uri.encodeComponent('New Message from $name via Kier Studious');
+    final body = Uri.encodeComponent(
+      'Hi,\n\n'
+      'You have received a new message through your portfolio contact form.\n\n'
+      '────────────────────────\n'
+      'From  : $name\n'
+      'Email : $email\n'
+      '────────────────────────\n\n'
+      'Message:\n$message\n\n'
+      '────────────────────────\n'
+      'This message was sent from Kier Studious portfolio.\n'
+      'Please reply directly to $email.\n',
+    );
+
+    // Replace with your actual Gmail address
+    const toEmail = 'youremail@gmail.com';
+    final mailtoUri = Uri.parse('mailto:$toEmail?subject=$subject&body=$body');
+
+    try {
+      await launchUrl(mailtoUri);
+      _nameCtrl.clear(); _emailCtrl.clear(); _messageCtrl.clear();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          backgroundColor: const Color(0xFF00C6FF),
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          content: Row(children: [
+            const Icon(Icons.check_circle_outline, color: Colors.white, size: 18),
+            const SizedBox(width: 10),
+            const Expanded(child: Text(
+              'Thank you! I\'ll be in touch with you within the week. 💙',
+              style: TextStyle(color: Colors.white, fontWeight: FontWeight.w500),
+            )),
+          ]),
+        ));
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(backgroundColor: Colors.redAccent,
+              content: Text('Could not open mail client.')));
+      }
+    }
+
+    setState(() => _sending = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final country = _countries[_activeCountry];
+
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: NavBar(activePage:'Contact'),
+      body: Stack(
+        children: [
+          Positioned.fill(child:CustomPaint(painter:_SpacePainter(_stars,_ships))),
+
+          Padding(
+            padding: const EdgeInsets.all(20),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+
+                // ── LEFT: Map ──────────────────────────────────────────────
+                Expanded(
+                  flex: 55,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // Header
+                      Text('WHERE I\'VE BEEN', style:TextStyle(
+                          color:country.color.withOpacity(0.75),
+                          fontSize:10, letterSpacing:4, fontWeight:FontWeight.w600)),
+                      const SizedBox(height:4),
+                      const Text('Across Asia-Pacific', style:TextStyle(
+                          color:Colors.white, fontSize:22, fontWeight:FontWeight.bold)),
+                      const SizedBox(height:14),
+
+                      // Map
+                      Expanded(
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(16),
+                          child: Stack(
+                            children: [
+                              // flutter_map
+                              FlutterMap(
+                                mapController: _mapController,
+                                options: MapOptions(
+                                  initialCenter: country.center,
+                                  initialZoom: country.zoom,
+                                  interactionOptions: const InteractionOptions(
+                                    flags: InteractiveFlag.pinchZoom | InteractiveFlag.drag,
+                                  ),
+                                ),
+                                children: [
+                                  // Dark-styled tile layer
+                                  TileLayer(
+                                    urlTemplate: 'https://cartodb-basemaps-{s}.global.ssl.fastly.net/dark_all/{z}/{x}/{y}.png',
+                                    subdomains: const ['a','b','c','d'],
+                                    userAgentPackageName: 'com.kierstudious.app',
+                                  ),
+                                  // Pins
+                                  MarkerLayer(
+                                    markers: country.pins.map((pin) {
+                                      final isSel = _selectedPin == pin;
+                                      return Marker(
+                                        point: pin.pos,
+                                        width: 40, height: 40,
+                                        child: GestureDetector(
+                                          onTap: () => _tapPin(pin),
+                                          child: AnimatedBuilder(
+                                            animation: _pulseAnim,
+                                            builder: (_,__) {
+                                              final p = _pulseAnim.value;
+                                              return Stack(alignment:Alignment.center, children:[
+                                                Container(
+                                                  width: 10 + p*(isSel?24:14),
+                                                  height: 10 + p*(isSel?24:14),
+                                                  decoration: BoxDecoration(
+                                                    shape:BoxShape.circle,
+                                                    color:country.color.withOpacity((1-p)*(isSel?0.40:0.22)),
+                                                  ),
+                                                ),
+                                                Container(
+                                                  width:isSel?15:10, height:isSel?15:10,
+                                                  decoration:BoxDecoration(
+                                                    shape:BoxShape.circle,
+                                                    color:country.color.withOpacity(0.25),
+                                                    border:Border.all(color:country.color.withOpacity(0.9),width:1.5),
+                                                  ),
+                                                ),
+                                                Container(
+                                                  width:isSel?8:5, height:isSel?8:5,
+                                                  decoration:BoxDecoration(
+                                                    shape:BoxShape.circle, color:country.color,
+                                                    boxShadow:[BoxShadow(color:country.color.withOpacity(0.9),blurRadius:8,spreadRadius:1)],
+                                                  ),
+                                                ),
+                                              ]);
+                                            },
+                                          ),
+                                        ),
+                                      );
+                                    }).toList(),
+                                  ),
+                                ],
+                              ),
+
+                              // Blue tint overlay for theme consistency
+                              IgnorePointer(
+                                child: Container(
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin:Alignment.topLeft, end:Alignment.bottomRight,
+                                      colors:[
+                                        country.color.withOpacity(0.05),
+                                        Colors.transparent,
+                                        const Color(0xFF003EA0).withOpacity(0.08),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+
+                              // Selected pin label
+                              if (_selectedPin != null)
+                                Positioned(
+                                  left:12, bottom:56,
+                                  child: _pinCard(_selectedPin!, country.color),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+
+                      const SizedBox(height:12),
+
+                      // Country tabs
+                      Row(
+                        children: List.generate(_countries.length, (i) {
+                          final c = _countries[i];
+                          final isActive = i == _activeCountry;
+                          return GestureDetector(
+                            onTap: () => _switchCountry(i),
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds:300),
+                              curve: Curves.easeOutCubic,
+                              margin: const EdgeInsets.only(right:10),
+                              padding: const EdgeInsets.symmetric(horizontal:18, vertical:9),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(30),
+                                color: isActive ? c.color.withOpacity(0.20) : Colors.white.withOpacity(0.05),
+                                border: Border.all(
+                                  color: isActive ? c.color.withOpacity(0.70) : Colors.white.withOpacity(0.15),
+                                  width: 1.2,
+                                ),
+                                boxShadow: isActive ? [BoxShadow(color:c.color.withOpacity(0.20),blurRadius:12)] : [],
+                              ),
+                              child: Row(mainAxisSize:MainAxisSize.min, children:[
+                                Container(width:7, height:7, decoration:BoxDecoration(
+                                    shape:BoxShape.circle,
+                                    color:isActive ? c.color : Colors.white38)),
+                                const SizedBox(width:8),
+                                Text(c.name, style:TextStyle(
+                                    color:isActive ? Colors.white : Colors.white54,
+                                    fontSize:12, fontWeight:isActive?FontWeight.w600:FontWeight.w400)),
+                              ]),
+                            ),
+                          );
+                        }),
+                      ),
+                    ],
+                  ),
+                ),
+
+                const SizedBox(width:20),
+
+                // ── RIGHT: Contact form ─────────────────────────────────────
+                Expanded(
+                  flex:45,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(20),
+                    child: BackdropFilter(
+                      filter: ImageFilter.blur(sigmaX:20, sigmaY:20),
+                      child: Container(
+                        padding: const EdgeInsets.all(28),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(20),
+                          gradient: LinearGradient(
+                            begin:Alignment.topLeft, end:Alignment.bottomRight,
+                            colors:[
+                              const Color(0xFF00C6FF).withOpacity(0.10),
+                              const Color(0xFF003EA0).withOpacity(0.14),
+                              Colors.black.withOpacity(0.55),
+                            ],
+                          ),
+                          border: Border.all(color:Colors.white.withOpacity(0.10), width:1),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            // Header
+                            Row(children:[
+                              Container(width:3, height:18, decoration:BoxDecoration(
+                                  color:const Color(0xFF00C6FF), borderRadius:BorderRadius.circular(2))),
+                              const SizedBox(width:10),
+                              Text('GET IN TOUCH', style:TextStyle(
+                                  color:const Color(0xFF00C6FF).withOpacity(0.80),
+                                  fontSize:10, letterSpacing:3, fontWeight:FontWeight.w600)),
+                            ]),
+                            const SizedBox(height:10),
+                            const Text('Send a Message', style:TextStyle(
+                                color:Colors.white, fontSize:22, fontWeight:FontWeight.bold)),
+                            const SizedBox(height:4),
+                            Row(children:[
+                              Icon(Icons.check_circle, color:const Color(0xFF00C6FF), size:14),
+                              const SizedBox(width:6),
+                              Text('Guaranteed response within 24 hours',
+                                  style:TextStyle(color:Colors.white.withOpacity(0.50), fontSize:12)),
+                            ]),
+                            const SizedBox(height:24),
+
+                            // Name field
+                            _formField(controller:_nameCtrl, hint:'Your Name', icon:Icons.person_outline),
+                            const SizedBox(height:12),
+                            _formField(controller:_emailCtrl, hint:'Email Address', icon:Icons.mail_outline,
+                                keyboardType:TextInputType.emailAddress),
+                            const SizedBox(height:12),
+                            _formField(controller:_messageCtrl, hint:'Message', icon:Icons.chat_bubble_outline,
+                                maxLines:4),
+                            const SizedBox(height:20),
+
+                            // Send button
+                            SizedBox(
+                              width: double.infinity,
+                              child: ElevatedButton(
+                                onPressed: _sending ? null : _sendMessage,
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: const Color(0xFF00C6FF),
+                                  foregroundColor: Colors.white,
+                                  padding: const EdgeInsets.symmetric(vertical:16),
+                                  shape: RoundedRectangleBorder(borderRadius:BorderRadius.circular(12)),
+                                  elevation: 0,
+                                  shadowColor: const Color(0xFF00C6FF).withOpacity(0.4),
+                                ),
+                                child: _sending
+                                    ? const SizedBox(width:20, height:20,
+                                        child:CircularProgressIndicator(color:Colors.white, strokeWidth:2))
+                                    : Row(mainAxisAlignment:MainAxisAlignment.center, children:[
+                                        const Icon(Icons.send_rounded, size:16),
+                                        const SizedBox(width:8),
+                                        const Text('Send Message', style:TextStyle(
+                                            fontSize:15, fontWeight:FontWeight.w600, letterSpacing:0.5)),
+                                      ]),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _formField({
+    required TextEditingController controller,
+    required String hint,
+    required IconData icon,
+    int maxLines = 1,
+    TextInputType keyboardType = TextInputType.text,
+  }) {
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(10),
+        color: Colors.white.withOpacity(0.05),
+        border: Border.all(color:Colors.white.withOpacity(0.10), width:1),
+      ),
+      child: TextField(
+        controller: controller,
+        maxLines: maxLines,
+        keyboardType: keyboardType,
+        style: const TextStyle(color:Colors.white, fontSize:13),
+        decoration: InputDecoration(
+          hintText: hint,
+          hintStyle: TextStyle(color:Colors.white.withOpacity(0.30), fontSize:13),
+          prefixIcon: Icon(icon, color:Colors.white.withOpacity(0.35), size:18),
+          border: InputBorder.none,
+          contentPadding: EdgeInsets.symmetric(horizontal:16, vertical:maxLines>1?14:0),
+        ),
+      ),
+    );
+  }
+
+  Widget _pinCard(_PinData pin, Color color) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(12),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX:20, sigmaY:20),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(14,12,14,12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            gradient: LinearGradient(
+              begin:Alignment.topLeft, end:Alignment.bottomRight,
+              colors:[color.withOpacity(0.20), Colors.black.withOpacity(0.70)],
+            ),
+            border: Border.all(color:color.withOpacity(0.45), width:1),
+            boxShadow:[BoxShadow(color:color.withOpacity(0.20),blurRadius:20,spreadRadius:2)],
+          ),
+          child: Row(mainAxisSize:MainAxisSize.min, children:[
+            Container(width:8, height:8, decoration:BoxDecoration(shape:BoxShape.circle, color:color,
+                boxShadow:[BoxShadow(color:color.withOpacity(0.8),blurRadius:5)])),
+            const SizedBox(width:10),
+            Column(crossAxisAlignment:CrossAxisAlignment.start, mainAxisSize:MainAxisSize.min, children:[
+              Text(pin.label, style:const TextStyle(color:Colors.white, fontSize:13, fontWeight:FontWeight.bold)),
+              Text(pin.detail, style:TextStyle(color:Colors.white.withOpacity(0.55), fontSize:11)),
+            ]),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+---------------------------
+4th design
+--------------------------
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+import 'dart:async';
+import 'dart:math';
+import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart' hide Path;
+import 'package:url_launcher/url_launcher.dart';
+import '../widget/navbar.dart';
+import 'dart:ui';
+
+// ── Space background ──────────────────────────────────────────────────────────
+class _Star {
+  final double x, y, radius, twinkleSpeed;
+  double opacity; bool increasing;
+  _Star({required this.x, required this.y, required this.radius,
+      required this.twinkleSpeed, required this.opacity, required this.increasing});
+}
+class _Spaceship {
+  double x, y, speedX, speedY, angle; final double size;
+  _Spaceship({required this.x, required this.y, required this.speedX,
+      required this.speedY, required this.angle, required this.size});
+}
+class _SpacePainter extends CustomPainter {
+  final List<_Star> stars; final List<_Spaceship> ships;
+  _SpacePainter(this.stars, this.ships);
+  @override
+  void paint(Canvas canvas, Size size) {
+    for (final s in stars) {
+      canvas.drawCircle(Offset(s.x*size.width, s.y*size.height), s.radius*2.5,
+          Paint()..color=Colors.white.withOpacity(s.opacity*0.3)..maskFilter=const MaskFilter.blur(BlurStyle.normal,2));
+      canvas.drawCircle(Offset(s.x*size.width, s.y*size.height), s.radius,
+          Paint()..color=Colors.white.withOpacity(s.opacity));
+    }
+    for (final ship in ships) {
+      canvas.save(); canvas.translate(ship.x*size.width, ship.y*size.height); canvas.rotate(ship.angle);
+      canvas.drawPath(Path()..moveTo(-ship.size*2.5,-ship.size*0.25)..lineTo(-ship.size*0.6,0)..lineTo(-ship.size*2.5,ship.size*0.25)..close(),
+          Paint()..shader=LinearGradient(colors:[const Color(0xFF00CFFF).withOpacity(0.0),const Color(0xFF299FF1).withOpacity(0.6)])
+              .createShader(Rect.fromLTWH(-ship.size*2.5,-ship.size*0.3,ship.size*2.5,ship.size*0.6)));
+      canvas.drawOval(Rect.fromCenter(center:Offset.zero,width:ship.size*2.2,height:ship.size*0.8),
+          Paint()..color=const Color(0xFF299FF1).withOpacity(0.25)..maskFilter=MaskFilter.blur(BlurStyle.normal,ship.size));
+      canvas.drawPath(Path()..moveTo(ship.size*1.1,0)..lineTo(-ship.size*0.6,-ship.size*0.45)..lineTo(-ship.size*0.9,0)..lineTo(-ship.size*0.6,ship.size*0.45)..close(),
+          Paint()..color=const Color(0xFFD0EEFF));
+      canvas.drawOval(Rect.fromCenter(center:Offset(ship.size*0.1,0),width:ship.size*0.7,height:ship.size*0.4),
+          Paint()..color=const Color(0xFF80D8FF).withOpacity(0.9));
+      final wp=Paint()..color=const Color(0xFF90CAF9);
+      canvas.drawPath(Path()..moveTo(ship.size*0.1,-ship.size*0.45)..lineTo(-ship.size*0.5,-ship.size*1.1)..lineTo(-ship.size*0.85,-ship.size*0.45)..close(),wp);
+      canvas.drawPath(Path()..moveTo(ship.size*0.1,ship.size*0.45)..lineTo(-ship.size*0.5,ship.size*1.1)..lineTo(-ship.size*0.85,ship.size*0.45)..close(),wp);
+      canvas.drawOval(Rect.fromCenter(center:Offset(-ship.size*0.85,0),width:ship.size*0.3,height:ship.size*0.35),
+          Paint()..color=const Color(0xFF42A5F5));
+      canvas.restore();
+    }
+  }
+  @override bool shouldRepaint(_SpacePainter old) => true;
+}
+
+// ── Data ──────────────────────────────────────────────────────────────────────
+class _PinData {
+  final String label, detail;
+  final LatLng pos;
+  final bool isMain; // ← NEW: marks Manila as main location
+  const _PinData({required this.label, required this.detail, required this.pos, this.isMain = false});
+}
+
+class _CountryData {
+  final String name;
+  final LatLng center;
+  final double zoom;
+  final Color color;
+  final List<_PinData> pins;
+  const _CountryData({required this.name, required this.center, required this.zoom,
+      required this.color, required this.pins});
+}
+
+const _countries = [
+  _CountryData(
+    name: 'Philippines',
+    center: LatLng(12.5, 122.0),
+    zoom: 5.5,
+    color: Color(0xFF00C6FF),
+    pins: [
+      _PinData(label:'Isabela',   detail:'Cagayan Valley, Luzon',    pos:LatLng(16.97, 121.81)),
+      _PinData(label:'Manila',    detail:'National Capital Region',   pos:LatLng(14.60, 120.98), isMain: true), // ← main location
+      _PinData(label:'Escalante', detail:'Negros Occidental, Visayas',pos:LatLng(10.83, 123.50)),
+    ],
+  ),
+  _CountryData(
+    name: 'Hong Kong',
+    center: LatLng(22.30, 113.95),
+    zoom: 10.5,
+    color: Color(0xFF40E0D0),
+    pins: [
+      _PinData(label:'HKIA', detail:'Hong Kong Intl Airport, Lantau Island', pos:LatLng(22.308, 113.915)),
+    ],
+  ),
+  _CountryData(
+    name: 'Australia',
+    center: LatLng(-27.8, 153.2),
+    zoom: 7.5,
+    color: Color(0xFF4FC3F7),
+    pins: [
+      _PinData(label:'Brisbane',   detail:'Queensland, Australia',  pos:LatLng(-27.47, 153.03)),
+      _PinData(label:'Gold Coast', detail:'Queensland, Australia',  pos:LatLng(-28.02, 153.43)),
+    ],
+  ),
+];
+
+// ── Screen ────────────────────────────────────────────────────────────────────
+class ContactScreen extends StatefulWidget {
+  const ContactScreen({super.key});
+  @override State<ContactScreen> createState() => _ContactScreenState();
+}
+
+class _ContactScreenState extends State<ContactScreen> with TickerProviderStateMixin {
+  // Space bg
+  final List<_Star> _stars = [];
+  final List<_Spaceship> _ships = [];
+  final Random _rng = Random();
+  Timer? _starTimer, _shipTimer;
+
+  // Map
+  int _activeCountry = 0;
+  _PinData? _selectedPin;
+  late MapController _mapController;
+
+  // Pin pulse
+  late AnimationController _pulseController;
+  late Animation<double> _pulseAnim;
+
+  // Country switch
+  late AnimationController _switchController;
+  late Animation<double> _switchAnim;
+
+  // Form
+  final _nameCtrl    = TextEditingController();
+  final _emailCtrl   = TextEditingController();
+  final _messageCtrl = TextEditingController();
+  bool _sending = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _mapController = MapController();
+
+    for (int i=0;i<130;i++) {
+      _stars.add(_Star(x:_rng.nextDouble(),y:_rng.nextDouble(),
+          radius:_rng.nextDouble()*1.1+0.3, twinkleSpeed:_rng.nextDouble()*0.015+0.005,
+          opacity:_rng.nextDouble(), increasing:_rng.nextBool()));
+    }
+    for (int i=0;i<3;i++) _spawnShip();
+
+    _starTimer = Timer.periodic(const Duration(milliseconds:50), (_) {
+      if (!mounted) return;
+      setState((){
+        for (final s in _stars) {
+          if (s.increasing){s.opacity+=s.twinkleSpeed;if(s.opacity>=1.0){s.opacity=1.0;s.increasing=false;}}
+          else{s.opacity-=s.twinkleSpeed;if(s.opacity<=0.1){s.opacity=0.1;s.increasing=true;}}
+        }
+      });
+    });
+    _shipTimer = Timer.periodic(const Duration(milliseconds:16), (_) {
+      if (!mounted) return;
+      setState((){
+        for (int i=_ships.length-1;i>=0;i--){
+          _ships[i].x+=_ships[i].speedX; _ships[i].y+=_ships[i].speedY;
+          if(_ships[i].x>1.2||_ships[i].x<-0.2||_ships[i].y>1.2||_ships[i].y<-0.2){
+            _ships.removeAt(i); _spawnShip();
+          }
+        }
+      });
+    });
+
+    _pulseController = AnimationController(vsync:this, duration:const Duration(milliseconds:1600))..repeat(reverse:true);
+    _pulseAnim = Tween<double>(begin:0.0, end:1.0).animate(
+        CurvedAnimation(parent:_pulseController, curve:Curves.easeInOut));
+
+    _switchController = AnimationController(vsync:this, duration:const Duration(milliseconds:500));
+    _switchAnim = CurvedAnimation(parent:_switchController, curve:Curves.easeOutCubic);
+    _switchController.value = 1.0;
+  }
+
+  void _spawnShip() {
+    final e=_rng.nextInt(4); double x=0,y=0,angle=0,sx=0,sy=0;
+    final sp=_rng.nextDouble()*0.0012+0.0004;
+    switch(e){
+      case 0:x=-0.1;y=_rng.nextDouble();angle=_rng.nextDouble()*0.4-0.2;sx=sp;sy=(_rng.nextDouble()-0.5)*sp*0.5;break;
+      case 1:x=1.1;y=_rng.nextDouble();angle=pi+_rng.nextDouble()*0.4-0.2;sx=-sp;sy=(_rng.nextDouble()-0.5)*sp*0.5;break;
+      case 2:x=_rng.nextDouble();y=-0.1;angle=pi/2+_rng.nextDouble()*0.4-0.2;sx=(_rng.nextDouble()-0.5)*sp*0.5;sy=sp;break;
+      default:x=_rng.nextDouble();y=1.1;angle=-pi/2+_rng.nextDouble()*0.4-0.2;sx=(_rng.nextDouble()-0.5)*sp*0.5;sy=-sp;break;
+    }
+    _ships.add(_Spaceship(x:x,y:y,speedX:sx,speedY:sy,angle:angle,size:_rng.nextDouble()*6+6));
+  }
+
+  @override
+  void dispose() {
+    _starTimer?.cancel(); _shipTimer?.cancel();
+    _pulseController.dispose(); _switchController.dispose();
+    _nameCtrl.dispose(); _emailCtrl.dispose(); _messageCtrl.dispose();
+    super.dispose();
+  }
+
+  void _switchCountry(int idx) {
+    if (idx == _activeCountry) return;
+    _switchController.forward(from:0).then((_) {
+      setState(() { _activeCountry = idx; _selectedPin = null; });
+      final c = _countries[idx];
+      _mapController.move(c.center, c.zoom);
+    });
+  }
+
+  void _tapPin(_PinData pin) {
+    setState(() => _selectedPin = pin);
+    _mapController.move(pin.pos, _countries[_activeCountry].zoom + 1);
+
+    // Show popup for Manila (main location)
+    if (pin.isMain) {
+      _showManilPopup(pin);
+    }
+  }
+
+  /// Shows a stylized popup dialog for Manila
+  void _showManilPopup(_PinData pin) {
+    showDialog(
+      context: context,
+      barrierColor: Colors.black.withOpacity(0.55),
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.transparent,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(20),
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+            child: Container(
+              width: 340,
+              padding: const EdgeInsets.all(28),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(20),
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    Colors.red.withOpacity(0.20),
+                    const Color(0xFF1a0000).withOpacity(0.85),
+                    Colors.black.withOpacity(0.80),
+                  ],
+                ),
+                border: Border.all(color: Colors.red.withOpacity(0.50), width: 1.2),
+                boxShadow: [
+                  BoxShadow(color: Colors.red.withOpacity(0.25), blurRadius: 30, spreadRadius: 2),
+                ],
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Header row
+                  Row(
+                    children: [
+                      // Red pulsing dot
+                      _PulsingDot(color: Colors.red),
+                      const SizedBox(width: 10),
+                      const Text(
+                        'MAIN LOCATION',
+                        style: TextStyle(
+                          color: Colors.redAccent,
+                          fontSize: 10,
+                          letterSpacing: 3,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const Spacer(),
+                      GestureDetector(
+                        onTap: () => Navigator.of(ctx).pop(),
+                        child: Container(
+                          width: 28, height: 28,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: Colors.white.withOpacity(0.08),
+                            border: Border.all(color: Colors.white.withOpacity(0.15)),
+                          ),
+                          child: const Icon(Icons.close, color: Colors.white54, size: 14),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+
+                  // City name
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      const Text(
+                        'Manila',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 30,
+                          fontWeight: FontWeight.bold,
+                          letterSpacing: 0.5,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 5),
+                        child: Text(
+                          '🇵🇭',
+                          style: const TextStyle(fontSize: 18),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    pin.detail,
+                    style: TextStyle(color: Colors.white.withOpacity(0.55), fontSize: 13),
+                  ),
+                  const SizedBox(height: 20),
+
+                  // Info chips
+                  Wrap(
+                    spacing: 8, runSpacing: 8,
+                    children: [
+                      _infoChip(Icons.location_on_rounded, '14.5995° N, 120.9842° E'),
+                      _infoChip(Icons.home_rounded, 'Home Base'),
+                      _infoChip(Icons.access_time_rounded, 'UTC +8'),
+                    ],
+                  ),
+                  const SizedBox(height: 22),
+
+                  // Divider
+                  Divider(color: Colors.red.withOpacity(0.25), thickness: 1),
+                  const SizedBox(height: 16),
+
+                  // Description
+                  Text(
+                    'This is where I\'m currently based. Feel free to reach out. I\'m always open to new opportunities and collaborations! 🚀',
+                    style: TextStyle(
+                      color: Colors.white.withOpacity(0.70),
+                      fontSize: 13,
+                      height: 1.6,
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+
+                  // Close button
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton(
+                      onPressed: () => Navigator.of(ctx).pop(),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.red.withOpacity(0.80),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 13),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        elevation: 0,
+                      ),
+                      child: const Text(
+                        'Got it!',
+                        style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _infoChip(IconData icon, String label) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(20),
+        color: Colors.white.withOpacity(0.07),
+        border: Border.all(color: Colors.red.withOpacity(0.30), width: 1),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(icon, color: Colors.redAccent, size: 13),
+        const SizedBox(width: 6),
+        Text(label, style: const TextStyle(color: Colors.white70, fontSize: 11)),
+      ]),
+    );
+  }
+
+  void _sendMessage() async {
+    if (_nameCtrl.text.isEmpty || _emailCtrl.text.isEmpty || _messageCtrl.text.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(backgroundColor: Colors.redAccent,
+            content: Text('Please fill all fields.', style: TextStyle(color: Colors.white))));
+      return;
+    }
+
+    setState(() => _sending = true);
+
+    final name    = _nameCtrl.text.trim();
+    final email   = _emailCtrl.text.trim();
+    final message = _messageCtrl.text.trim();
+
+    final subject = Uri.encodeComponent('New Message from $name via Kier Studious');
+    final body = Uri.encodeComponent(
+      'Hi,\n\n'
+      'You have received a new message through your portfolio contact form.\n\n'
+      '────────────────────────\n'
+      'From  : $name\n'
+      'Email : $email\n'
+      '────────────────────────\n\n'
+      'Message:\n$message\n\n'
+      '────────────────────────\n'
+      'This message was sent from Kier Studious portfolio.\n'
+      'Please reply directly to $email.\n',
+    );
+
+    const toEmail = 'youremail@gmail.com';
+    final mailtoUri = Uri.parse('mailto:$toEmail?subject=$subject&body=$body');
+
+    try {
+      await launchUrl(mailtoUri);
+      _nameCtrl.clear(); _emailCtrl.clear(); _messageCtrl.clear();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          backgroundColor: const Color(0xFF00C6FF),
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          content: Row(children: [
+            const Icon(Icons.check_circle_outline, color: Colors.white, size: 18),
+            const SizedBox(width: 10),
+            const Expanded(child: Text(
+              'Thank you! I\'ll be in touch with you within the week. 💙',
+              style: TextStyle(color: Colors.white, fontWeight: FontWeight.w500),
+            )),
+          ]),
+        ));
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(backgroundColor: Colors.redAccent,
+              content: Text('Could not open mail client.')));
+      }
+    }
+
+    setState(() => _sending = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final country = _countries[_activeCountry];
+
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: NavBar(activePage:'Contact'),
+      body: Stack(
+        children: [
+          Positioned.fill(child:CustomPaint(painter:_SpacePainter(_stars,_ships))),
+
+          Padding(
+            padding: const EdgeInsets.all(20),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+
+                // ── LEFT: Map ──────────────────────────────────────────────
+                Expanded(
+                  flex: 55,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('WHERE I\'VE BEEN', style:TextStyle(
+                          color:country.color.withOpacity(0.75),
+                          fontSize:10, letterSpacing:4, fontWeight:FontWeight.w600)),
+                      const SizedBox(height:4),
+                      const Text('Across Asia-Pacific', style:TextStyle(
+                          color:Colors.white, fontSize:22, fontWeight:FontWeight.bold)),
+                      const SizedBox(height:14),
+
+                      Expanded(
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(16),
+                          child: Stack(
+                            children: [
+                              FlutterMap(
+                                mapController: _mapController,
+                                options: MapOptions(
+                                  initialCenter: country.center,
+                                  initialZoom: country.zoom,
+                                  interactionOptions: const InteractionOptions(
+                                    flags: InteractiveFlag.pinchZoom | InteractiveFlag.drag,
+                                  ),
+                                ),
+                                children: [
+                                  TileLayer(
+                                    urlTemplate: 'https://cartodb-basemaps-{s}.global.ssl.fastly.net/dark_all/{z}/{x}/{y}.png',
+                                    subdomains: const ['a','b','c','d'],
+                                    userAgentPackageName: 'com.kierstudious.app',
+                                  ),
+                                  MarkerLayer(
+                                    markers: country.pins.map((pin) {
+                                      final isSel = _selectedPin == pin;
+                                      // ── Use red for Manila, country color for others ──
+                                      final pinColor = pin.isMain ? Colors.red : country.color;
+
+                                      return Marker(
+                                        point: pin.pos,
+                                        width: 40, height: 40,
+                                        child: GestureDetector(
+                                          onTap: () => _tapPin(pin),
+                                          child: AnimatedBuilder(
+                                            animation: _pulseAnim,
+                                            builder: (_,__) {
+                                              final p = _pulseAnim.value;
+                                              return Stack(alignment:Alignment.center, children:[
+                                                // Outer pulse ring
+                                                Container(
+                                                  width: 10 + p*(isSel?24:14),
+                                                  height: 10 + p*(isSel?24:14),
+                                                  decoration: BoxDecoration(
+                                                    shape:BoxShape.circle,
+                                                    color:pinColor.withOpacity((1-p)*(isSel?0.40:0.22)),
+                                                  ),
+                                                ),
+                                                // Middle ring
+                                                Container(
+                                                  width:isSel?15:10, height:isSel?15:10,
+                                                  decoration:BoxDecoration(
+                                                    shape:BoxShape.circle,
+                                                    color:pinColor.withOpacity(0.25),
+                                                    border:Border.all(color:pinColor.withOpacity(0.9),width:1.5),
+                                                  ),
+                                                ),
+                                                // Inner dot
+                                                Container(
+                                                  width:isSel?8:5, height:isSel?8:5,
+                                                  decoration:BoxDecoration(
+                                                    shape:BoxShape.circle, color:pinColor,
+                                                    boxShadow:[BoxShadow(color:pinColor.withOpacity(0.9),blurRadius:8,spreadRadius:1)],
+                                                  ),
+                                                ),
+                                                // "HOME" label badge for Manila
+                                                if (pin.isMain)
+                                                  Positioned(
+                                                    top: 0,
+                                                    child: Container(
+                                                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                                                      decoration: BoxDecoration(
+                                                        color: Colors.red,
+                                                        borderRadius: BorderRadius.circular(6),
+                                                        boxShadow: [BoxShadow(color: Colors.red.withOpacity(0.6), blurRadius: 6)],
+                                                      ),
+                                                      child: const Text(
+                                                        'HOME',
+                                                        style: TextStyle(color: Colors.white, fontSize: 7, fontWeight: FontWeight.w800, letterSpacing: 0.5),
+                                                      ),
+                                                    ),
+                                                  ),
+                                              ]);
+                                            },
+                                          ),
+                                        ),
+                                      );
+                                    }).toList(),
+                                  ),
+                                ],
+                              ),
+
+                              // Blue tint overlay
+                              IgnorePointer(
+                                child: Container(
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin:Alignment.topLeft, end:Alignment.bottomRight,
+                                      colors:[
+                                        country.color.withOpacity(0.05),
+                                        Colors.transparent,
+                                        const Color(0xFF003EA0).withOpacity(0.08),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+
+                              // Selected pin label
+                              if (_selectedPin != null)
+                                Positioned(
+                                  left:12, bottom:56,
+                                  child: _pinCard(_selectedPin!, _selectedPin!.isMain ? Colors.red : country.color),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+
+                      const SizedBox(height:12),
+
+                      // Country tabs
+                      Row(
+                        children: List.generate(_countries.length, (i) {
+                          final c = _countries[i];
+                          final isActive = i == _activeCountry;
+                          return GestureDetector(
+                            onTap: () => _switchCountry(i),
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds:300),
+                              curve: Curves.easeOutCubic,
+                              margin: const EdgeInsets.only(right:10),
+                              padding: const EdgeInsets.symmetric(horizontal:18, vertical:9),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(30),
+                                color: isActive ? c.color.withOpacity(0.20) : Colors.white.withOpacity(0.05),
+                                border: Border.all(
+                                  color: isActive ? c.color.withOpacity(0.70) : Colors.white.withOpacity(0.15),
+                                  width: 1.2,
+                                ),
+                                boxShadow: isActive ? [BoxShadow(color:c.color.withOpacity(0.20),blurRadius:12)] : [],
+                              ),
+                              child: Row(mainAxisSize:MainAxisSize.min, children:[
+                                Container(width:7, height:7, decoration:BoxDecoration(
+                                    shape:BoxShape.circle,
+                                    color:isActive ? c.color : Colors.white38)),
+                                const SizedBox(width:8),
+                                Text(c.name, style:TextStyle(
+                                    color:isActive ? Colors.white : Colors.white54,
+                                    fontSize:12, fontWeight:isActive?FontWeight.w600:FontWeight.w400)),
+                              ]),
+                            ),
+                          );
+                        }),
+                      ),
+                    ],
+                  ),
+                ),
+
+                const SizedBox(width:20),
+
+                // ── RIGHT: Contact form ─────────────────────────────────────
+                Expanded(
+                  flex:45,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(20),
+                    child: BackdropFilter(
+                      filter: ImageFilter.blur(sigmaX:20, sigmaY:20),
+                      child: Container(
+                        padding: const EdgeInsets.all(28),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(20),
+                          gradient: LinearGradient(
+                            begin:Alignment.topLeft, end:Alignment.bottomRight,
+                            colors:[
+                              const Color(0xFF00C6FF).withOpacity(0.10),
+                              const Color(0xFF003EA0).withOpacity(0.14),
+                              Colors.black.withOpacity(0.55),
+                            ],
+                          ),
+                          border: Border.all(color:Colors.white.withOpacity(0.10), width:1),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(children:[
+                              Container(width:3, height:18, decoration:BoxDecoration(
+                                  color:const Color(0xFF00C6FF), borderRadius:BorderRadius.circular(2))),
+                              const SizedBox(width:10),
+                              Text('GET IN TOUCH', style:TextStyle(
+                                  color:const Color(0xFF00C6FF).withOpacity(0.80),
+                                  fontSize:10, letterSpacing:3, fontWeight:FontWeight.w600)),
+                            ]),
+                            const SizedBox(height:10),
+                            const Text('Send a Message', style:TextStyle(
+                                color:Colors.white, fontSize:22, fontWeight:FontWeight.bold)),
+                            const SizedBox(height:4),
+                            Row(children:[
+                              Icon(Icons.check_circle, color:const Color(0xFF00C6FF), size:14),
+                              const SizedBox(width:6),
+                              Text('Guaranteed response within 24 hours',
+                                  style:TextStyle(color:Colors.white.withOpacity(0.50), fontSize:12)),
+                            ]),
+                            const SizedBox(height:24),
+
+                            _formField(controller:_nameCtrl, hint:'Your Name', icon:Icons.person_outline),
+                            const SizedBox(height:12),
+                            _formField(controller:_emailCtrl, hint:'Email Address', icon:Icons.mail_outline,
+                                keyboardType:TextInputType.emailAddress),
+                            const SizedBox(height:12),
+                            _formField(controller:_messageCtrl, hint:'Message', icon:Icons.chat_bubble_outline,
+                                maxLines:4),
+                            const SizedBox(height:20),
+
+                            SizedBox(
+                              width: double.infinity,
+                              child: ElevatedButton(
+                                onPressed: _sending ? null : _sendMessage,
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: const Color(0xFF00C6FF),
+                                  foregroundColor: Colors.white,
+                                  padding: const EdgeInsets.symmetric(vertical:16),
+                                  shape: RoundedRectangleBorder(borderRadius:BorderRadius.circular(12)),
+                                  elevation: 0,
+                                  shadowColor: const Color(0xFF00C6FF).withOpacity(0.4),
+                                ),
+                                child: _sending
+                                    ? const SizedBox(width:20, height:20,
+                                        child:CircularProgressIndicator(color:Colors.white, strokeWidth:2))
+                                    : Row(mainAxisAlignment:MainAxisAlignment.center, children:[
+                                        const Icon(Icons.send_rounded, size:16),
+                                        const SizedBox(width:8),
+                                        const Text('Send Message', style:TextStyle(
+                                            fontSize:15, fontWeight:FontWeight.w600, letterSpacing:0.5)),
+                                      ]),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _formField({
+    required TextEditingController controller,
+    required String hint,
+    required IconData icon,
+    int maxLines = 1,
+    TextInputType keyboardType = TextInputType.text,
+  }) {
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(10),
+        color: Colors.white.withOpacity(0.05),
+        border: Border.all(color:Colors.white.withOpacity(0.10), width:1),
+      ),
+      child: TextField(
+        controller: controller,
+        maxLines: maxLines,
+        keyboardType: keyboardType,
+        style: const TextStyle(color:Colors.white, fontSize:13),
+        decoration: InputDecoration(
+          hintText: hint,
+          hintStyle: TextStyle(color:Colors.white.withOpacity(0.30), fontSize:13),
+          prefixIcon: Icon(icon, color:Colors.white.withOpacity(0.35), size:18),
+          border: InputBorder.none,
+          contentPadding: EdgeInsets.symmetric(horizontal:16, vertical:maxLines>1?14:0),
+        ),
+      ),
+    );
+  }
+
+  Widget _pinCard(_PinData pin, Color color) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(12),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX:20, sigmaY:20),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(14,12,14,12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            gradient: LinearGradient(
+              begin:Alignment.topLeft, end:Alignment.bottomRight,
+              colors:[color.withOpacity(0.20), Colors.black.withOpacity(0.70)],
+            ),
+            border: Border.all(color:color.withOpacity(0.45), width:1),
+            boxShadow:[BoxShadow(color:color.withOpacity(0.20),blurRadius:20,spreadRadius:2)],
+          ),
+          child: Row(mainAxisSize:MainAxisSize.min, children:[
+            Container(width:8, height:8, decoration:BoxDecoration(shape:BoxShape.circle, color:color,
+                boxShadow:[BoxShadow(color:color.withOpacity(0.8),blurRadius:5)])),
+            const SizedBox(width:10),
+            Column(crossAxisAlignment:CrossAxisAlignment.start, mainAxisSize:MainAxisSize.min, children:[
+              Row(children: [
+                Text(pin.label, style:const TextStyle(color:Colors.white, fontSize:13, fontWeight:FontWeight.bold)),
+                if (pin.isMain) ...[
+                  const SizedBox(width: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                    decoration: BoxDecoration(color: Colors.red, borderRadius: BorderRadius.circular(4)),
+                    child: const Text('HOME', style: TextStyle(color: Colors.white, fontSize: 8, fontWeight: FontWeight.w800)),
+                  ),
+                ],
+              ]),
+              Text(pin.detail, style:TextStyle(color:Colors.white.withOpacity(0.55), fontSize:11)),
+            ]),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+// ── Pulsing dot widget used in Manila popup ───────────────────────────────────
+class _PulsingDot extends StatefulWidget {
+  final Color color;
+  const _PulsingDot({required this.color});
+  @override State<_PulsingDot> createState() => _PulsingDotState();
+}
+
+class _PulsingDotState extends State<_PulsingDot> with SingleTickerProviderStateMixin {
+  late AnimationController _ctrl;
+  late Animation<double> _anim;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 900))..repeat(reverse: true);
+    _anim = Tween<double>(begin: 0.4, end: 1.0).animate(CurvedAnimation(parent: _ctrl, curve: Curves.easeInOut));
+  }
+
+  @override void dispose() { _ctrl.dispose(); super.dispose(); }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _anim,
+      builder: (_, __) => Container(
+        width: 9, height: 9,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: widget.color.withOpacity(_anim.value),
+          boxShadow: [BoxShadow(color: widget.color.withOpacity(_anim.value * 0.8), blurRadius: 6, spreadRadius: 1)],
+        ),
+      ),
+    );
+  }
+}
+
